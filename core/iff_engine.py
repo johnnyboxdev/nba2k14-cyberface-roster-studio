@@ -1,0 +1,282 @@
+"""
+NBA 2K14 .iff Cyberface Unpacker & Packer.
+
+Verified directly against retail NBA 2K14 PC pngXXXX.iff files:
+- Magic: 0xFF3BEF94 (little-endian)
+- Header[0x04..0x08]: header_size (<I)
+- Header[0x08..0x0C]: tail_offset (>I, big-endian offset of 0x161517AA footer)
+- Header[0x10..0x14]: num_sections (<I, typically 2)
+- Section descriptors at 0x20 (32 bytes each):
+    id1, id2, flags, dec_sz, ctype, foff, cmp_sz, unk
+    When ctype == 6: foff starts with b'ZLIB' + >III(dec_sz, cmp_sz, 6) + zlib_stream
+    where cmp_sz includes the 16-byte ZLIB header.
+- Streaming scatter/gather table at 0x20 + num_sections * 32:
+    count (<I), followed by `count` pairs of (val <I, vram_dst <I), where size = val >> 10.
+    Section 1 stores blocks sequentially in streaming-table order and scatters each block
+    into vram[vram_dst : vram_dst + size].
+- Resource directory immediately after the 24-entry index table:
+    Sequential entries of (name_hash <I, type_hash <I, ptr_count <I, ptrs[ptr_count] <I).
+    TXTR type_hash == 0x5C369069, with ptrs = (sec0_hdr_off, vram_data_off).
+"""
+from __future__ import annotations
+
+import struct
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+from PIL import Image
+
+from .dxt import decode_dxt_surface, encode_dxt_mipchain
+
+IFF_MAGIC = 0xFF3BEF94
+TYPE_TXTR = 0x5C369069
+
+
+@dataclass
+class IffTexture:
+    name_hash: int
+    hdr_off: int
+    vram_off: int
+    byte_len: int
+    width: int
+    height: int
+    fourcc: bytes
+    role: str  # 'face_diffuse' | 'face_normal' | 'body_arms' | 'face_ao' | 'other'
+
+
+class CyberfaceIff:
+    def __init__(self, raw_bytes: bytes):
+        if len(raw_bytes) < 0x64:
+            raise ValueError("File too small to be a valid NBA 2K14 .iff file.")
+        magic, hdr_sz = struct.unpack("<II", raw_bytes[:8])
+        if magic != IFF_MAGIC:
+            raise ValueError(f"Invalid IFF magic {magic:#010x} (expected {IFF_MAGIC:#010x}).")
+
+        self.original_bytes = raw_bytes
+        self.hdr_sz = hdr_sz
+        self.tail_offset_orig = struct.unpack(">I", raw_bytes[8:12])[0]
+        self.num_sections, self.n5, self.num_res, self.n7 = struct.unpack("<4I", raw_bytes[16:32])
+
+        if self.num_sections < 2:
+            raise ValueError(f"Expected >= 2 sections in cyberface .iff, found {self.num_sections}.")
+
+        # Parse section descriptors
+        self.sections_meta: list[dict] = []
+        self.sections_raw: list[bytes] = []
+        for s in range(self.num_sections):
+            off = 32 + s * 32
+            id1, id2, flags, dec_sz, ctype, foff, cmp_sz, unk = struct.unpack("<8I", raw_bytes[off : off + 32])
+            self.sections_meta.append({
+                "hdr_pos": off,
+                "id1": id1,
+                "id2": id2,
+                "flags": flags,
+                "dec_sz": dec_sz,
+                "ctype": ctype,
+                "foff": foff,
+                "cmp_sz": cmp_sz,
+                "unk": unk,
+            })
+            if ctype == 6 and raw_bytes[foff : foff + 4] == b"ZLIB":
+                zdec, zcmp, zkind = struct.unpack(">III", raw_bytes[foff + 4 : foff + 16])
+                stream = raw_bytes[foff + 16 : foff + zcmp]
+                self.sections_raw.append(zlib.decompress(stream))
+            else:
+                self.sections_raw.append(raw_bytes[foff : foff + cmp_sz])
+
+        # Footer (reflection / shader metadata after last section)
+        last_sec = self.sections_meta[-1]
+        computed_tail_off = last_sec["foff"] + last_sec["cmp_sz"]
+        self.tail_bytes = raw_bytes[computed_tail_off:]
+
+        # Parse streaming table (immediately after section descriptors)
+        stream_tbl_off = 32 + self.num_sections * 32
+        self.stream_count = struct.unpack("<I", raw_bytes[stream_tbl_off : stream_tbl_off + 4])[0]
+        self.stream_entries: list[tuple[int, int, int]] = []  # (val, vram_dst, size)
+        pos = stream_tbl_off + 4
+        for _ in range(self.stream_count):
+            val, dst = struct.unpack("<II", raw_bytes[pos : pos + 8])
+            pos += 8
+            self.stream_entries.append((val, dst, val >> 10))
+
+        # Un-swizzle Section 1 into contiguous VRAM buffer
+        sec1 = self.sections_raw[1]
+        max_end = max((dst + sz for _, dst, sz in self.stream_entries), default=len(sec1))
+        self.vram = bytearray(max(len(sec1), max_end))
+        src = 0
+        for _, dst, sz in self.stream_entries:
+            self.vram[dst : dst + sz] = sec1[src : src + sz]
+            src += sz
+
+        # Resource directory starts immediately after the num_res uint32 offset table
+        res_dir_off = pos + self.num_res * 4
+        self.textures: list[IffTexture] = self._parse_textures(raw_bytes, res_dir_off)
+        self._classify_textures()
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> "CyberfaceIff":
+        return cls(Path(path).read_bytes())
+
+    def _parse_textures(self, raw_bytes: bytes, start_off: int) -> list[IffTexture]:
+        sec0 = self.sections_raw[0]
+        raw_txtrs: list[tuple[int, int, int]] = []
+        pos = start_off
+        while pos + 12 <= self.hdr_sz:
+            nh, th, cnt = struct.unpack("<3I", raw_bytes[pos : pos + 12])
+            pos += 12
+            if pos + cnt * 4 > self.hdr_sz:
+                break
+            ptrs = struct.unpack(f"<{cnt}I", raw_bytes[pos : pos + cnt * 4])
+            pos += cnt * 4
+            if th == TYPE_TXTR and len(ptrs) >= 2:
+                raw_txtrs.append((nh, ptrs[0], ptrs[1]))
+
+        raw_txtrs.sort(key=lambda t: t[2])
+        textures: list[IffTexture] = []
+        for idx, (nh, hoff, doff) in enumerate(raw_txtrs):
+            hdr = sec0[hoff : hoff + 0xF0]
+            fourcc = hdr[8:12]
+            if fourcc not in (b"DXT1", b"DXT5", b"DXT3"):
+                fourcc = hdr[28:32]
+            w, h = struct.unpack("<HH", hdr[104:108])
+            if w not in (64, 128, 256, 512, 1024, 2048) or h not in (64, 128, 256, 512, 1024, 2048):
+                # Fallback from byte span
+                next_off = raw_txtrs[idx + 1][2] if idx + 1 < len(raw_txtrs) else len(self.vram)
+                span = next_off - doff
+                w = h = 256 if span < 100000 else 512
+            next_off = raw_txtrs[idx + 1][2] if idx + 1 < len(raw_txtrs) else len(self.vram)
+            textures.append(
+                IffTexture(
+                    name_hash=nh,
+                    hdr_off=hoff,
+                    vram_off=doff,
+                    byte_len=next_off - doff,
+                    width=w,
+                    height=h,
+                    fourcc=fourcc,
+                    role="other",
+                )
+            )
+        return textures
+
+    def _classify_textures(self) -> None:
+        """Identify face_diffuse, face_normal, body_arms, and face_ao dynamically."""
+        dxt5_list = [t for t in self.textures if t.fourcc == b"DXT5"]
+        dxt1_list = [t for t in self.textures if t.fourcc == b"DXT1"]
+
+        # Classify DXT5 textures: green-dominant => face_normal; other => face_diffuse
+        for t in dxt5_list:
+            img = self.extract_texture(t)
+            small = img.resize((32, 32), Image.Resampling.BILINEAR).convert("RGB")
+            px = list(small.getdata())
+            avg_r = sum(p[0] for p in px) / len(px)
+            avg_g = sum(p[1] for p in px) / len(px)
+            avg_b = sum(p[2] for p in px) / len(px)
+            if avg_g > avg_r * 1.25 and avg_g > avg_b * 1.25:
+                t.role = "face_normal"
+            else:
+                t.role = "face_diffuse"
+
+        # Classify DXT1 textures: largest => body_arms; smaller/grayscale => face_ao
+        if dxt1_list:
+            dxt1_sorted = sorted(dxt1_list, key=lambda t: t.width * t.height, reverse=True)
+            for idx, t in enumerate(dxt1_sorted):
+                img = self.extract_texture(t)
+                small = img.resize((32, 32), Image.Resampling.BILINEAR).convert("RGB")
+                px = list(small.getdata())
+                chroma = sum(abs(p[0] - p[1]) + abs(p[1] - p[2]) for p in px) / len(px)
+                if chroma < 12.0 or (idx > 0 and t.width <= 256):
+                    t.role = "face_ao"
+                elif t.role == "other":
+                    t.role = "body_arms"
+            # Guarantee at least one body_arms if none assigned
+            if not any(t.role == "body_arms" for t in dxt1_list):
+                dxt1_sorted[0].role = "body_arms"
+
+    def get_texture_by_role(self, role: str) -> IffTexture | None:
+        for t in self.textures:
+            if t.role == role:
+                return t
+        return None
+
+    def extract_texture(self, tex: IffTexture) -> Image.Image:
+        level0_sz = (tex.width * tex.height) if tex.fourcc == b"DXT5" else (tex.width * tex.height // 2)
+        raw = bytes(self.vram[tex.vram_off : tex.vram_off + level0_sz])
+        return decode_dxt_surface(raw, tex.width, tex.height, tex.fourcc)
+
+    def extract_role_image(self, role: str) -> Image.Image | None:
+        tex = self.get_texture_by_role(role)
+        if tex is None:
+            return None
+        return self.extract_texture(tex)
+
+    def replace_texture(self, tex: IffTexture, new_img: Image.Image) -> None:
+        """Encode new_img with full mipmap chain and write into VRAM at tex.vram_off."""
+        mip_bytes = encode_dxt_mipchain(new_img, tex.width, tex.height, tex.fourcc, tex.byte_len)
+        self.vram[tex.vram_off : tex.vram_off + tex.byte_len] = mip_bytes
+
+    def replace_role_image(self, role: str, new_img: Image.Image) -> bool:
+        tex = self.get_texture_by_role(role)
+        if tex is None:
+            return False
+        self.replace_texture(tex, new_img)
+        return True
+
+    def save_bytes(self) -> bytes:
+        """Re-swizzle VRAM into Section 1, recompress with ZLIB, update header offsets, and return .iff bytes."""
+        # Re-swizzle VRAM -> Section 1 in exact streaming-table order
+        new_sec1 = bytearray()
+        for _, dst, sz in self.stream_entries:
+            new_sec1.extend(self.vram[dst : dst + sz])
+        new_sec1_bytes = bytes(new_sec1)
+
+        header = bytearray(self.original_bytes[: self.hdr_sz])
+        # Keep Section 0 verbatim (we don't modify Section 0 shaders/headers)
+        s0 = self.sections_meta[0]
+        s0_block = self.original_bytes[s0["foff"] : s0["foff"] + s0["cmp_sz"]]
+
+        # Re-pack Section 1
+        s1 = self.sections_meta[1]
+        new_s1_foff = self.hdr_sz + len(s0_block)
+        if s1["ctype"] == 6:
+            zstream = zlib.compress(new_sec1_bytes, level=6)
+            new_s1_cmp = 16 + len(zstream)
+            zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_s1_cmp, 6)
+            s1_block = zheader + zstream
+        else:
+            s1_block = new_sec1_bytes
+            new_s1_cmp = len(s1_block)
+
+        # Update Section 1 descriptor (foff at +20, cmp_sz at +24)
+        s1_hdr_pos = s1["hdr_pos"]
+        struct.pack_into("<II", header, s1_hdr_pos + 20, new_s1_foff, new_s1_cmp)
+
+        # Update big-endian tail offset at Header[8:12]
+        new_tail_off = new_s1_foff + new_s1_cmp
+        struct.pack_into(">I", header, 8, new_tail_off)
+
+        return bytes(header) + s0_block + s1_block + self.tail_bytes
+
+    def save(self, out_path: str | Path) -> Path:
+        p = Path(out_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(self.save_bytes())
+        return p
+
+    def summary(self) -> dict:
+        return {
+            "header_size": self.hdr_sz,
+            "num_sections": self.num_sections,
+            "stream_chunks": self.stream_count,
+            "textures": [
+                {
+                    "role": t.role,
+                    "hash": f"{t.name_hash:#010x}",
+                    "fourcc": t.fourcc.decode("ascii", errors="replace"),
+                    "width": t.width,
+                    "height": t.height,
+                    "bytes": t.byte_len,
+                }
+                for t in self.textures
+            ],
+        }

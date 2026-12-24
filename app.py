@@ -1,0 +1,412 @@
+"""
+NBA 2K14 Cyberface & Roster Studio — Local PC Web Application Server.
+
+Zero external web-framework dependencies (uses Python standard library ThreadingHTTPServer
++ Pillow). Runs locally on the user's Windows PC so it can read/write their NBA 2K14
+game directory and %APPDATA%\\2K Sports\\NBA 2K14\\Saves\\*.ROS files directly.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import traceback
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from PIL import Image
+
+from core.face_pipeline import UV_LANDMARKS, generate_cyberface_textures
+from core.iff_engine import CyberfaceIff
+from core.ros_engine import ARCHETYPE_PRESETS, POSITIONS, RATING_FIELDS, RosterFile
+
+APP_ROOT = Path(__file__).resolve().parent
+WEB_DIR = APP_ROOT / "web"
+
+RECOMMENDED_BASES = [
+    {"id": "0839", "file": "png0839.iff", "name": "Tony Parker", "note": "Sharp jaw, lean nose, clean shaved dome (Best Derek Ramsay shape)"},
+    {"id": "0195", "file": "png0195.iff", "name": "Kobe Bryant", "note": "Symmetrical chiseled bald headshape"},
+    {"id": "0013", "file": "png0013.iff", "name": "Ray Allen", "note": "Smooth balanced athletic bald skull"},
+    {"id": "0802", "file": "png0802.iff", "name": "Shane Battier", "note": "Lean face, straight nose, clean headshape"},
+    {"id": "0816", "file": "png0816.iff", "name": "Richard Jefferson", "note": "Smooth bald dome, angular jawline"},
+    {"id": "0567", "file": "png0567.iff", "name": "Corey Maggette", "note": "Chiseled muscular bald headshape"},
+]
+
+
+def _default_paths() -> dict[str, str]:
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA", r"C:\Users\admin\AppData\Roaming")
+        saves_dir = str(Path(appdata) / "2K Sports" / "NBA 2K14" / "Saves")
+        ros_candidates = [
+            Path(saves_dir) / "Roster1.ROS",
+        ]
+        if Path(saves_dir).exists():
+            ros_files = sorted(Path(saves_dir).glob("*.ROS"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if ros_files:
+                ros_candidates.insert(0, ros_files[0])
+        ros_path = str(ros_candidates[0])
+        game_candidates = [
+            r"C:\Games\NBA 2K14\NBA2K14",
+            r"C:\Program Files (x86)\2K Sports\NBA 2K14",
+            r"C:\Program Files (x86)\Steam\steamapps\common\NBA 2K14",
+        ]
+        game_dir = next((g for g in game_candidates if Path(g).exists()), game_candidates[0])
+        return {"game_dir": game_dir, "saves_dir": saves_dir, "ros_path": ros_path}
+
+    # Non-Windows fallback (for testing/dev)
+    return {
+        "game_dir": os.environ.get("NBA2K14_GAME_DIR", r"C:\Games\NBA 2K14\NBA2K14"),
+        "saves_dir": os.environ.get("NBA2K14_SAVES_DIR", r"C:\Users\admin\AppData\Roaming\2K Sports\NBA 2K14\Saves"),
+        "ros_path": os.environ.get("NBA2K14_ROS_PATH", r"C:\Users\admin\AppData\Roaming\2K Sports\NBA 2K14\Saves\Roster1.ROS"),
+    }
+
+
+def _img_to_data_url(img: Image.Image, fmt: str = "PNG") -> str:
+    buf = io.BytesIO()
+    img.save(buf, format=fmt)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    mime = "image/png" if fmt.upper() == "PNG" else "image/jpeg"
+    return f"data:{mime};base64,{b64}"
+
+
+def _data_url_to_img(data_url: str) -> Image.Image:
+    if "," in data_url:
+        _, b64 = data_url.split(",", 1)
+    else:
+        b64 = data_url
+    raw = base64.b64decode(b64)
+    return Image.open(io.BytesIO(raw))
+
+
+def _find_next_free_cf_id(game_dir: Path, start: int = 9001) -> int:
+    cf = start
+    if game_dir.exists():
+        existing = {p.name.lower() for p in game_dir.glob("png*.iff")}
+        while f"png{cf:04d}.iff" in existing and cf < 9999:
+            cf += 1
+    return cf
+
+
+def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
+    game_dir = Path(game_dir_str)
+    ros_path = Path(ros_path_str)
+    saves_dir = ros_path.parent if ros_path.suffix.lower() == ".ros" else ros_path
+
+    # Discover .ROS files in saves_dir
+    ros_files: list[str] = []
+    if saves_dir.exists() and saves_dir.is_dir():
+        ros_files = [str(p) for p in sorted(saves_dir.glob("*.ROS"), key=lambda p: p.stat().st_mtime, reverse=True)]
+        if not ros_path.exists() and ros_files:
+            ros_path = Path(ros_files[0])
+
+    # Discover base headshape .iff files
+    available_bases: list[dict[str, Any]] = []
+    if game_dir.exists():
+        for rec in RECOMMENDED_BASES:
+            p = game_dir / rec["file"]
+            if p.exists():
+                available_bases.append({**rec, "path": str(p), "recommended": True})
+        # Also include up to 40 other pngXXXX.iff files found in folder
+        seen = {b["file"].lower() for b in available_bases}
+        extra = sorted(game_dir.glob("png[0-9][0-9][0-9][0-9].iff"))
+        for p in extra:
+            if p.name.lower() in seen:
+                continue
+            cid = p.stem[3:]
+            available_bases.append({
+                "id": cid,
+                "file": p.name,
+                "name": f"Player CF #{cid}",
+                "note": "Found in your NBA 2K14 folder",
+                "path": str(p),
+                "recommended": False,
+            })
+            if len(available_bases) >= 50:
+                break
+
+    roster_info: dict[str, Any] = {"loaded": False, "error": None, "teams": [], "custom_players": []}
+    if ros_path.exists() and ros_path.is_file():
+        try:
+            rf = RosterFile.from_file(ros_path)
+            roster_info = {
+                "loaded": True,
+                "path": str(ros_path),
+                "crc_valid": rf.crc_valid_on_load,
+                "teams": rf.list_teams(),
+                "custom_players": rf.list_custom_players(),
+                "next_blank_pid": rf.find_next_blank_player_slot(),
+            }
+        except Exception as exc:
+            roster_info["error"] = str(exc)
+    else:
+        roster_info["error"] = f"Roster file not found: {ros_path}"
+
+    return {
+        "game_dir": str(game_dir),
+        "game_dir_exists": game_dir.exists(),
+        "ros_path": str(ros_path),
+        "ros_files": ros_files,
+        "available_bases": available_bases,
+        "next_cf_id": _find_next_free_cf_id(game_dir),
+        "roster": roster_info,
+    }
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        # Keep console clean
+        pass
+
+    def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def _serve_file(self, path: Path, content_type: str) -> None:
+        if not path.exists():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            self._serve_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
+        elif parsed.path == "/styles.css":
+            self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
+        elif parsed.path == "/app.js":
+            self._serve_file(WEB_DIR / "app.js", "application/javascript; charset=utf-8")
+        elif parsed.path == "/api/config":
+            self._send_json({
+                "defaults": _default_paths(),
+                "positions": POSITIONS,
+                "rating_fields": [
+                    {"key": k, "label": lbl, "group": grp} for k, lbl, grp in RATING_FIELDS
+                ],
+                "archetypes": ARCHETYPE_PRESETS,
+                "uv_landmarks": UV_LANDMARKS,
+                "recommended_bases": RECOMMENDED_BASES,
+            })
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        try:
+            body = self._read_json()
+
+            if parsed.path == "/api/scan":
+                res = _scan_environment(body.get("game_dir", ""), body.get("ros_path", ""))
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/base-preview":
+                iff_path = Path(body.get("base_iff_path", ""))
+                if not iff_path.exists():
+                    self._send_json({"error": f"Base IFF not found: {iff_path}"}, status=404)
+                    return
+                cf = CyberfaceIff.from_file(iff_path)
+                diff = cf.extract_role_image("face_diffuse")
+                norm = cf.extract_role_image("face_normal")
+                bdy = cf.extract_role_image("body_arms")
+                self._send_json({
+                    "summary": cf.summary(),
+                    "face_diffuse_rgb": _img_to_data_url(diff.convert("RGB")) if diff else None,
+                    "face_normal": _img_to_data_url(norm.convert("RGB")) if norm else None,
+                    "body_arms": _img_to_data_url(bdy.convert("RGB")) if bdy else None,
+                })
+                return
+
+            if parsed.path == "/api/preview-face":
+                front_b64 = body.get("front_photo")
+                if not front_b64:
+                    self._send_json({"error": "Please upload a Front Face photo first."}, status=400)
+                    return
+                front_img = _data_url_to_img(front_b64)
+                side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+
+                base_diff = base_norm = base_body = base_ao = None
+                base_iff_path = body.get("base_iff_path", "")
+                if base_iff_path and Path(base_iff_path).exists():
+                    cf = CyberfaceIff.from_file(base_iff_path)
+                    base_diff = cf.extract_role_image("face_diffuse")
+                    base_norm = cf.extract_role_image("face_normal")
+                    base_body = cf.extract_role_image("body_arms")
+                    base_ao = cf.extract_role_image("face_ao")
+
+                gen = generate_cyberface_textures(
+                    front_photo=front_img,
+                    side_photo=side_img,
+                    base_diffuse=base_diff,
+                    base_normal=base_norm,
+                    base_body=base_body,
+                    base_ao=base_ao,
+                    params=body.get("face_params", {}),
+                )
+                self._send_json({
+                    "preview_rgb": _img_to_data_url(gen["preview_rgb"]),
+                    "face_normal": _img_to_data_url(gen["face_normal"].convert("RGB")),
+                    "body_arms": _img_to_data_url(gen["body_arms"].convert("RGB")) if gen["body_arms"] else None,
+                    "recommended_skin_tone": gen["recommended_skin_tone"],
+                    "skin_rgb": gen["skin_rgb"],
+                })
+                return
+
+            if parsed.path == "/api/import":
+                game_dir = Path(body.get("game_dir", ""))
+                ros_path = Path(body.get("ros_path", ""))
+                base_iff_path = Path(body.get("base_iff_path", ""))
+                front_b64 = body.get("front_photo")
+
+                if not game_dir.exists():
+                    self._send_json({"error": f"NBA 2K14 folder does not exist: {game_dir}"}, status=400)
+                    return
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster .ROS file does not exist: {ros_path}"}, status=400)
+                    return
+                if not base_iff_path.exists():
+                    self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
+                    return
+                if not front_b64:
+                    self._send_json({"error": "Please upload a Front Face photo before importing."}, status=400)
+                    return
+
+                cf_id = int(body.get("cf_id", 9001))
+                if not (1 <= cf_id <= 9999):
+                    self._send_json({"error": "CF ID must be between 1 and 9999."}, status=400)
+                    return
+
+                # 1. Generate custom cyberface textures and pack into pngXXXX.iff
+                cf = CyberfaceIff.from_file(base_iff_path)
+                front_img = _data_url_to_img(front_b64)
+                side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+                gen = generate_cyberface_textures(
+                    front_photo=front_img,
+                    side_photo=side_img,
+                    base_diffuse=cf.extract_role_image("face_diffuse"),
+                    base_normal=cf.extract_role_image("face_normal"),
+                    base_body=cf.extract_role_image("body_arms"),
+                    base_ao=cf.extract_role_image("face_ao"),
+                    params=body.get("face_params", {}),
+                )
+                cf.replace_role_image("face_diffuse", gen["face_diffuse"])
+                cf.replace_role_image("face_normal", gen["face_normal"])
+                if gen["body_arms"] is not None:
+                    cf.replace_role_image("body_arms", gen["body_arms"])
+
+                out_iff_path = game_dir / f"png{cf_id:04d}.iff"
+                cf.save(out_iff_path)
+
+                # 2. Update .ROS roster file (with automatic backup + CRC32 recalculation)
+                rf = RosterFile.from_file(ros_path)
+                player_cfg = body.get("player", {})
+                height_ft = int(player_cfg.get("height_ft", 6))
+                height_in = int(player_cfg.get("height_in", 2))
+                height_cm = (height_ft * 12 + height_in) * 2.54
+
+                target_pid_raw = player_cfg.get("target_pid")
+                target_pid = int(target_pid_raw) if target_pid_raw not in (None, "", -1) else None
+
+                upsert_res = rf.upsert_custom_player(
+                    first_name=str(player_cfg.get("first_name", "My")),
+                    last_name=str(player_cfg.get("last_name", "Player")),
+                    cf_id=cf_id,
+                    height_cm=height_cm,
+                    weight_lbs=float(player_cfg.get("weight_lbs", 195)),
+                    jersey=int(player_cfg.get("jersey", 23)),
+                    pos1=int(player_cfg.get("pos1", 1)),
+                    pos2=int(player_cfg.get("pos2", 2)),
+                    skin_tone=int(player_cfg.get("skin_tone", gen["recommended_skin_tone"])),
+                    body_type=int(player_cfg.get("body_type", 2)),
+                    muscle_tone=int(player_cfg.get("muscle_tone", 1)),
+                    birth_year=int(player_cfg.get("birth_year", 1995)),
+                    birth_month=int(player_cfg.get("birth_month", 6)),
+                    birth_day=int(player_cfg.get("birth_day", 15)),
+                    ratings=player_cfg.get("ratings", ARCHETYPE_PRESETS["all_around_star"]),
+                    assignment_mode=str(player_cfg.get("assignment_mode", "custom_team")),
+                    team_id=int(player_cfg.get("team_id", 34)) if player_cfg.get("team_id") is not None else None,
+                    make_starter=bool(player_cfg.get("make_starter", True)),
+                    custom_team_city=str(player_cfg.get("custom_team_city", "")),
+                    custom_team_name=str(player_cfg.get("custom_team_name", "")),
+                    custom_team_abbr=str(player_cfg.get("custom_team_abbr", "")),
+                    target_pid=target_pid,
+                )
+                save_res = rf.save(ros_path, make_backup=True)
+
+                self._send_json({
+                    "ok": True,
+                    "iff_path": str(out_iff_path),
+                    "iff_size": out_iff_path.stat().st_size,
+                    "player": upsert_res,
+                    "roster": save_res,
+                    "next_steps": [
+                        "Launch NBA 2K14 on your PC.",
+                        f"Go to Options -> Load / Save -> Load -> Roster -> select '{ros_path.stem}'.",
+                        f"Find {upsert_res['name']} on {upsert_res['team'].get('label', 'your selected team')} and play!",
+                    ],
+                })
+                return
+
+            self.send_error(HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            traceback.print_exc()
+            self._send_json({"error": str(exc)}, status=500)
+
+
+def _pick_port(preferred: int = 8714) -> int:
+    for port in (preferred, preferred + 1, preferred + 2, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    return 8714
+
+
+def main() -> None:
+    no_browser = "--no-browser" in sys.argv
+    port = _pick_port(int(os.environ.get("STUDIO_PORT", "8714")))
+    url = f"http://127.0.0.1:{port}"
+    server = ThreadingHTTPServer(("127.0.0.1", port), StudioHandler)
+    print("=" * 60)
+    print("  NBA 2K14 Cyberface & Roster Studio")
+    print(f"  Running locally at: {url}")
+    print("  Keep this window open while using the app. Press Ctrl+C to quit.")
+    print("=" * 60)
+    if not no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down NBA 2K14 Studio...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

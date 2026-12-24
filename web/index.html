@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NBA 2K14 Cyberface &amp; Roster Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">2K14</div>
+      <div>
+        <h1>NBA 2K14 Cyberface &amp; Roster Studio</h1>
+        <p class="subtitle">Front + Side Photo → Custom Cyberface (.iff) &amp; Roster Importer (.ROS)</p>
+      </div>
+    </div>
+    <div class="status-pills" id="statusPills">
+      <span class="pill pill-muted" id="pillGame">Game Folder: Not scanned</span>
+      <span class="pill pill-muted" id="pillRos">Roster: Not scanned</span>
+    </div>
+  </header>
+
+  <section class="paths-bar">
+    <div class="path-field">
+      <label for="gameDirInput">NBA 2K14 Main Folder (where <code>nba2k14.exe</code> &amp; <code>pngXXXX.iff</code> live)</label>
+      <input type="text" id="gameDirInput" placeholder="C:\Games\NBA 2K14\NBA2K14" />
+    </div>
+    <div class="path-field">
+      <label for="rosPathInput">Custom Roster File (<code>.ROS</code>)</label>
+      <div class="ros-input-row">
+        <input type="text" id="rosPathInput" placeholder="C:\Users\admin\AppData\Roaming\2K Sports\NBA 2K14\Saves\Roster1.ROS" />
+        <select id="rosQuickSelect" title="Detected .ROS files" style="display:none;"></select>
+      </div>
+    </div>
+    <div class="path-actions">
+      <button id="scanBtn" class="btn btn-primary">Scan Game &amp; Roster</button>
+    </div>
+  </section>
+
+  <nav class="step-tabs">
+    <button class="tab-btn active" data-tab="face"><span>1</span> Face Studio</button>
+    <button class="tab-btn" data-tab="attributes"><span>2</span> Player Bio &amp; Attributes</button>
+    <button class="tab-btn" data-tab="import"><span>3</span> Team &amp; Import to NBA 2K14</button>
+  </nav>
+
+  <main class="studio-main">
+    <!-- TAB 1: FACE STUDIO -->
+    <section class="tab-panel active" id="tab-face">
+      <div class="face-grid">
+        <!-- Left column: uploads + base headshape + controls -->
+        <div class="card">
+          <h2>1. Upload Photos &amp; Base Headshape</h2>
+
+          <div class="form-group">
+            <label for="baseIffSelect">Base 3D Headshape (<code>pngXXXX.iff</code>)</label>
+            <select id="baseIffSelect">
+              <option value="">Scan game folder to load base headshapes...</option>
+            </select>
+            <small class="hint" id="baseIffNote">None of the base player's face stays—we only borrow their 3D skull/jawline shape.</small>
+          </div>
+
+          <div class="upload-pair">
+            <label class="upload-box" id="frontDrop">
+              <input type="file" id="frontPhotoInput" accept="image/*" hidden />
+              <div class="upload-inner" id="frontDropInner">
+                <div class="upload-icon">📷</div>
+                <strong>Front Face Photo</strong>
+                <span>Clear, looking straight ahead</span>
+              </div>
+              <img id="frontThumb" class="upload-thumb" style="display:none;" alt="Front preview" />
+            </label>
+
+            <label class="upload-box" id="sideDrop">
+              <input type="file" id="sidePhotoInput" accept="image/*" hidden />
+              <div class="upload-inner" id="sideDropInner">
+                <div class="upload-icon">👤</div>
+                <strong>Side Profile Photo</strong>
+                <span>Optional — blends cheeks, jaw &amp; ears</span>
+              </div>
+              <img id="sideThumb" class="upload-thumb" style="display:none;" alt="Side preview" />
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="baldModeCheck" checked />
+              <span><strong>Bald Scalp Mode</strong> (smooth custom bald dome &amp; remove base hair/beard)</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="removeTattoosCheck" checked />
+              <span><strong>Remove Base Arm Tattoos</strong> &amp; match arm/body skin tone</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="ghostOverlayCheck" checked />
+              <span>Show UV Landmark Guide &amp; Base Ghost on Canvas</span>
+            </label>
+          </div>
+
+          <div class="sliders-box">
+            <h3>Front Alignment <small>(or drag &amp; scroll directly on canvas)</small></h3>
+            <div class="slider-grid">
+              <label>Scale X <span id="valFrontScaleX">1.00</span>
+                <input type="range" id="frontScaleX" min="0.4" max="2.4" step="0.01" value="1.00" />
+              </label>
+              <label>Scale Y <span id="valFrontScaleY">1.00</span>
+                <input type="range" id="frontScaleY" min="0.4" max="2.4" step="0.01" value="1.00" />
+              </label>
+              <label>Offset X <span id="valFrontOffX">0</span>
+                <input type="range" id="frontOffX" min="-180" max="180" step="1" value="0" />
+              </label>
+              <label>Offset Y <span id="valFrontOffY">0</span>
+                <input type="range" id="frontOffY" min="-180" max="180" step="1" value="0" />
+              </label>
+              <label>Rotate <span id="valFrontRot">0°</span>
+                <input type="range" id="frontRot" min="-25" max="25" step="0.5" value="0" />
+              </label>
+              <label>Skin Warmth <span id="valWarmth">0.0</span>
+                <input type="range" id="warmth" min="-1.5" max="1.5" step="0.05" value="0" />
+              </label>
+              <label>Brightness <span id="valBrightness">1.00</span>
+                <input type="range" id="brightness" min="0.6" max="1.45" step="0.02" value="1.00" />
+              </label>
+              <label>Contrast <span id="valContrast">1.02</span>
+                <input type="range" id="contrast" min="0.7" max="1.4" step="0.02" value="1.02" />
+              </label>
+            </div>
+
+            <div id="sideControlsBox" style="display:none; margin-top:12px;">
+              <h3>Side Profile Blend</h3>
+              <div class="slider-grid">
+                <label>Side Scale <span id="valSideScale">1.00</span>
+                  <input type="range" id="sideScale" min="0.4" max="2.2" step="0.02" value="1.00" />
+                </label>
+                <label>Side Blend <span id="valSideBlend">75%</span>
+                  <input type="range" id="sideBlend" min="0" max="1" step="0.05" value="0.75" />
+                </label>
+                <label>Side Offset X <span id="valSideOffX">0</span>
+                  <input type="range" id="sideOffX" min="-120" max="120" step="1" value="0" />
+                </label>
+                <label>Side Offset Y <span id="valSideOffY">0</span>
+                  <input type="range" id="sideOffY" min="-120" max="120" step="1" value="0" />
+                </label>
+              </div>
+              <label class="checkbox-label" style="margin-top:6px;">
+                <input type="checkbox" id="sideFacingRight" checked />
+                <span>Side photo is facing right (uncheck if facing left)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="resetAlignBtn" class="btn btn-secondary">Reset Alignment</button>
+            <button id="generatePreviewBtn" class="btn btn-accent">Generate Cyberface Preview</button>
+          </div>
+        </div>
+
+        <!-- Right column: Interactive Alignment Canvas + Generated Outputs -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2>2. Align Eyes, Nose &amp; Mouth to UV Map</h2>
+            <span class="badge" id="skinToneBadge">Skin Tone: Auto</span>
+          </div>
+          <p class="hint">Drag your photo on the left canvas so your <strong>eyes sit inside the cyan eye rings</strong>, nose on the green crosshair, and mouth on the gold bar. Then click <strong>Generate Cyberface Preview</strong>.</p>
+
+          <div class="canvas-pair">
+            <div class="canvas-wrap">
+              <div class="canvas-label">Interactive Alignment Canvas (Drag / Scroll to Zoom)</div>
+              <canvas id="alignCanvas" width="512" height="512"></canvas>
+            </div>
+            <div class="canvas-wrap">
+              <div class="canvas-label">Generated 512×512 NBA 2K14 Face Texture</div>
+              <div class="output-preview-box" id="diffusePreviewBox">
+                <span class="placeholder-text">Upload a Front Photo &amp; click<br/>"Generate Cyberface Preview"</span>
+                <img id="generatedDiffuseImg" style="display:none;" alt="Generated cyberface" />
+              </div>
+            </div>
+          </div>
+
+          <div class="mini-outputs">
+            <div class="mini-card">
+              <div class="mini-label">Green Normal Map (512×512 DXT5)</div>
+              <img id="generatedNormalImg" style="display:none;" alt="Normal map" />
+              <div class="mini-empty" id="normalEmpty">Waiting...</div>
+            </div>
+            <div class="mini-card">
+              <div class="mini-label">Matched Body / Arms (512×512 DXT1)</div>
+              <img id="generatedBodyImg" style="display:none;" alt="Body texture" />
+              <div class="mini-empty" id="bodyEmpty">Waiting...</div>
+            </div>
+          </div>
+
+          <div class="next-step-bar">
+            <button class="btn btn-primary" onclick="switchTab('attributes')">Next: Player Bio &amp; Attributes →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ATTRIBUTES -->
+    <section class="tab-panel" id="tab-attributes">
+      <div class="bio-grid">
+        <div class="card">
+          <h2>Player Bio &amp; Appearance</h2>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="firstNameInput">First Name (max 16 chars)</label>
+              <input type="text" id="firstNameInput" maxlength="16" value="My" />
+            </div>
+            <div class="form-group">
+              <label for="lastNameInput">Last Name (max 16 chars)</label>
+              <input type="text" id="lastNameInput" maxlength="16" value="Player" />
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="jerseyInput">Jersey #</label>
+              <input type="number" id="jerseyInput" min="0" max="99" value="23" />
+            </div>
+            <div class="form-group">
+              <label for="pos1Select">Primary Position</label>
+              <select id="pos1Select">
+                <option value="0">PG — Point Guard</option>
+                <option value="1" selected>SG — Shooting Guard</option>
+                <option value="2">SF — Small Forward</option>
+                <option value="3">PF — Power Forward</option>
+                <option value="4">C — Center</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="pos2Select">Secondary Position</label>
+              <select id="pos2Select">
+                <option value="5">None</option>
+                <option value="0">PG</option>
+                <option value="1">SG</option>
+                <option value="2" selected>SF</option>
+                <option value="3">PF</option>
+                <option value="4">C</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="heightFtInput">Height (Feet)</label>
+              <select id="heightFtInput">
+                <option value="5">5 ft</option>
+                <option value="6" selected>6 ft</option>
+                <option value="7">7 ft</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="heightInInput">Height (Inches)</label>
+              <select id="heightInInput">
+                <option value="0">0"</option><option value="1">1"</option><option value="2" selected>2"</option>
+                <option value="3">3"</option><option value="4">4"</option><option value="5">5"</option>
+                <option value="6">6"</option><option value="7">7"</option><option value="8">8"</option>
+                <option value="9">9"</option><option value="10">10"</option><option value="11">11"</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="weightInput">Weight (lbs)</label>
+              <input type="number" id="weightInput" min="140" max="340" value="195" />
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="skinToneSelect">Body Skin Tone (0–5)</label>
+              <select id="skinToneSelect">
+                <option value="5">5 — Very Light</option>
+                <option value="4" selected>4 — Tan / Fair / Moreño</option>
+                <option value="3">3 — Medium Brown</option>
+                <option value="2">2 — Brown / Dark</option>
+                <option value="1">1 — Deep Dark</option>
+                <option value="0">0 — Darkest</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="bodyTypeSelect">Body Type</label>
+              <select id="bodyTypeSelect">
+                <option value="0">Normal</option>
+                <option value="1">Thin</option>
+                <option value="2" selected>Athletic / Muscular</option>
+                <option value="3">Heavy / Broad</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="muscleToneSelect">Muscle Tone</label>
+              <select id="muscleToneSelect">
+                <option value="0">Normal</option>
+                <option value="1" selected>Ripped</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="birthYearInput">Birth Year</label>
+              <input type="number" id="birthYearInput" min="1960" max="2012" value="1994" />
+            </div>
+            <div class="form-group">
+              <label for="birthMonthInput">Birth Month</label>
+              <input type="number" id="birthMonthInput" min="1" max="12" value="6" />
+            </div>
+            <div class="form-group">
+              <label for="birthDayInput">Birth Day</label>
+              <input type="number" id="birthDayInput" min="1" max="31" value="15" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="targetPidSelect">Roster Slot Mode</label>
+            <select id="targetPidSelect">
+              <option value="">Create Brand-New Player (uses unused blank slot — zero NBA players replaced)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <h2>Skill Attributes (All 42 NBA 2K14 Ratings)</h2>
+            <div class="ovr-chip">Est. OVR <strong id="estOvr">88</strong></div>
+          </div>
+
+          <div class="preset-bar">
+            <span>Quick Archetype:</span>
+            <button class="btn-chip" data-preset="all_around_star">All-Around Star</button>
+            <button class="btn-chip" data-preset="sharpshooter">Sharpshooter</button>
+            <button class="btn-chip" data-preset="athletic_slasher">Athletic Slasher</button>
+            <button class="btn-chip" data-preset="playmaker_pg">Playmaker PG</button>
+            <button class="btn-chip" data-preset="dominant_big">Dominant Big</button>
+            <button class="btn-chip btn-chip-gold" data-preset="demigod_99">99 Legend</button>
+          </div>
+
+          <div id="ratingsContainer" class="ratings-container"></div>
+
+          <div class="next-step-bar">
+            <button class="btn btn-primary" onclick="switchTab('import')">Next: Choose Team &amp; Import →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TEAM & ONE-CLICK IMPORT -->
+    <section class="tab-panel" id="tab-import">
+      <div class="import-grid">
+        <div class="card">
+          <h2>Team Assignment (Zero FPS Impact)</h2>
+          <p class="hint">All 30 NBA teams stay 100% playable if you use a Custom Team slot (Euroleague / 2K Sports / Classic) or Free Agents.</p>
+
+          <div class="mode-cards">
+            <label class="mode-card selected" data-mode="custom_team">
+              <input type="radio" name="assignMode" value="custom_team" checked />
+              <strong>Custom Team (Recommended)</strong>
+              <span>Repurpose a Euroleague / Classic / 2K Sports slot with your own team name—all 30 NBA teams stay untouched!</span>
+            </label>
+            <label class="mode-card" data-mode="nba_team">
+              <input type="radio" name="assignMode" value="nba_team" />
+              <strong>Join an NBA Team</strong>
+              <span>Adds you into an open spot on any NBA team without overwriting stars.</span>
+            </label>
+            <label class="mode-card" data-mode="free_agent">
+              <input type="radio" name="assignMode" value="free_agent" />
+              <strong>Free Agents Pool</strong>
+              <span>Leaves every team untouched—sign yourself to any team inside NBA 2K14.</span>
+            </label>
+          </div>
+
+          <div id="teamPickerBox" class="form-group" style="margin-top:16px;">
+            <label for="teamSelect">Select Team Slot</label>
+            <select id="teamSelect"></select>
+          </div>
+
+          <div id="customTeamRenameBox" class="rename-box">
+            <h3>Optional: Rename Your Custom Team</h3>
+            <p class="hint">Leave blank to keep the slot's existing team name, or enter your own squad name!</p>
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="customTeamCity">City (max 16)</label>
+                <input type="text" id="customTeamCity" maxlength="16" placeholder="Manila" />
+              </div>
+              <div class="form-group">
+                <label for="customTeamName">Team Name (max 16)</label>
+                <input type="text" id="customTeamName" maxlength="16" placeholder="Ballers" />
+              </div>
+              <div class="form-group">
+                <label for="customTeamAbbr">Abbrev (3–4)</label>
+                <input type="text" id="customTeamAbbr" maxlength="4" placeholder="MNL" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row-2" style="margin-top:14px;">
+            <div class="form-group">
+              <label for="cfIdInput">Cyberface ID (auto-picked unused ID)</label>
+              <input type="number" id="cfIdInput" min="1" max="9999" value="9001" />
+              <small class="hint">Saves as <code id="cfFilenamePreview">png9001.iff</code> in your NBA 2K14 folder.</small>
+            </div>
+            <div class="form-group" style="display:flex; align-items:center; padding-top:20px;">
+              <label class="checkbox-label">
+                <input type="checkbox" id="makeStarterCheck" checked />
+                <span><strong>Insert into Starting 5</strong> (at your Primary Position)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card import-summary-card">
+          <h2>Ready to Import to NBA 2K14</h2>
+          <div class="summary-list" id="importSummaryList"></div>
+
+          <div class="safety-note">
+            <strong>Safe Auto-Backup:</strong> Before editing your <code>.ROS</code> file, the app automatically saves a timestamped <code>_backup_YYYYMMDD.ROS</code> copy and recalculates the CRC32 checksum so NBA 2K14 loads it cleanly.
+          </div>
+
+          <button id="importBtn" class="btn btn-import">
+            🏀 IMPORT PLAYER &amp; CYBERFACE TO NBA 2K14
+          </button>
+
+          <div id="importResultBox" class="result-box" style="display:none;"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

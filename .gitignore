@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.spec
+*.ROS
+*.iff
+*.dds
+.DS_Store
+Thumbs.db
