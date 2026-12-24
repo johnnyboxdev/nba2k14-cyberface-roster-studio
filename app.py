@@ -27,10 +27,18 @@ from PIL import Image
 
 from core.face_pipeline import UV_LANDMARKS, generate_cyberface_textures
 from core.iff_engine import CyberfaceIff
-from core.ros_engine import ARCHETYPE_PRESETS, POSITIONS, RATING_FIELDS, RosterFile
+from core.ros_engine import (
+    ARCHETYPE_PRESETS,
+    POSITIONS,
+    RATING_FIELDS,
+    TENDENCY_FIELDS,
+    TENDENCY_PRESETS,
+    RosterFile,
+)
 
 APP_ROOT = Path(__file__).resolve().parent
 WEB_DIR = APP_ROOT / "web"
+EXPORTS_DIR = APP_ROOT / "exports"
 
 RECOMMENDED_BASES = [
     {"id": "0839", "file": "png0839.iff", "name": "Tony Parker", "note": "Sharp jaw, lean nose, clean shaved dome (Best Derek Ramsay shape)"},
@@ -39,6 +47,21 @@ RECOMMENDED_BASES = [
     {"id": "0802", "file": "png0802.iff", "name": "Shane Battier", "note": "Lean face, straight nose, clean headshape"},
     {"id": "0816", "file": "png0816.iff", "name": "Richard Jefferson", "note": "Smooth bald dome, angular jawline"},
     {"id": "0567", "file": "png0567.iff", "name": "Corey Maggette", "note": "Chiseled muscular bald headshape"},
+]
+
+STAR_ANIMATION_SHORTCUTS = [
+    {"label": "Kobe Bryant", "query": "Kobe Bryant", "note": "Iconic fadeaway, smooth jumper & athletic dunks"},
+    {"label": "Michael Jordan", "query": "Michael Jordan", "note": "Classic GOAT jumper, fadeaway & acrobatic dunks"},
+    {"label": "Stephen Curry", "query": "Stephen Curry", "note": "Quick-release 3PT jumper & silky handles"},
+    {"label": "LeBron James", "query": "LeBron James", "note": "Power tomahawk dunks & explosive drives"},
+    {"label": "Kyrie Irving", "query": "Kyrie Irving", "note": "Elite dribble combos & acrobatic layups"},
+    {"label": "Derrick Rose", "query": "Derrick Rose", "note": "Explosive speed dribble, cradle dunks & floaters"},
+    {"label": "Vince Carter", "query": "Vince Carter", "note": "360 windmills & best dunk packages in 2K14"},
+    {"label": "Kevin Durant", "query": "Kevin Durant", "note": "High-release smooth jumper & long-stride drives"},
+    {"label": "Ray Allen", "query": "Ray Allen", "note": "Pure textbook catch-and-shoot jumpshot"},
+    {"label": "Dirk Nowitzki", "query": "Dirk Nowitzki", "note": "Unblockable one-legged post fadeaway"},
+    {"label": "Chris Paul", "query": "Chris Paul", "note": "Crisp PG handles, hesitation & mid-range pull-up"},
+    {"label": "Dwight Howard", "query": "Dwight Howard", "note": "Dominant standing & contact big-man dunks"},
 ]
 
 
@@ -133,7 +156,13 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
             if len(available_bases) >= 50:
                 break
 
-    roster_info: dict[str, Any] = {"loaded": False, "error": None, "teams": [], "custom_players": []}
+    roster_info: dict[str, Any] = {
+        "loaded": False,
+        "error": None,
+        "teams": [],
+        "custom_players": [],
+        "all_players": [],
+    }
     if ros_path.exists() and ros_path.is_file():
         try:
             rf = RosterFile.from_file(ros_path)
@@ -143,6 +172,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
                 "crc_valid": rf.crc_valid_on_load,
                 "teams": rf.list_teams(),
                 "custom_players": rf.list_custom_players(),
+                "all_players": rf.list_all_players(),
                 "next_blank_pid": rf.find_next_blank_player_slot(),
             }
         except Exception as exc:
@@ -207,7 +237,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "rating_fields": [
                     {"key": k, "label": lbl, "group": grp} for k, lbl, grp in RATING_FIELDS
                 ],
+                "tendency_fields": [
+                    {"key": k, "label": lbl, "group": grp} for k, lbl, grp in TENDENCY_FIELDS
+                ],
                 "archetypes": ARCHETYPE_PRESETS,
+                "tendency_presets": TENDENCY_PRESETS,
+                "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
             })
@@ -288,38 +323,36 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if not ros_path.exists():
                     self._send_json({"error": f"Roster .ROS file does not exist: {ros_path}"}, status=400)
                     return
-                if not base_iff_path.exists():
-                    self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
-                    return
-                if not front_b64:
-                    self._send_json({"error": "Please upload a Front Face photo before importing."}, status=400)
-                    return
 
                 cf_id = int(body.get("cf_id", 9001))
                 if not (1 <= cf_id <= 9999):
                     self._send_json({"error": "CF ID must be between 1 and 9999."}, status=400)
                     return
 
-                # 1. Generate custom cyberface textures and pack into pngXXXX.iff
-                cf = CyberfaceIff.from_file(base_iff_path)
-                front_img = _data_url_to_img(front_b64)
-                side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
-                gen = generate_cyberface_textures(
-                    front_photo=front_img,
-                    side_photo=side_img,
-                    base_diffuse=cf.extract_role_image("face_diffuse"),
-                    base_normal=cf.extract_role_image("face_normal"),
-                    base_body=cf.extract_role_image("body_arms"),
-                    base_ao=cf.extract_role_image("face_ao"),
-                    params=body.get("face_params", {}),
-                )
-                cf.replace_role_image("face_diffuse", gen["face_diffuse"])
-                cf.replace_role_image("face_normal", gen["face_normal"])
-                if gen["body_arms"] is not None:
-                    cf.replace_role_image("body_arms", gen["body_arms"])
-
+                # 1. Generate custom cyberface textures and pack into pngXXXX.iff (optional when updating an existing player without a new photo)
                 out_iff_path = game_dir / f"png{cf_id:04d}.iff"
-                cf.save(out_iff_path)
+                gen: dict[str, Any] = {"recommended_skin_tone": 4}
+                if front_b64:
+                    if not base_iff_path.exists():
+                        self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
+                        return
+                    cf = CyberfaceIff.from_file(base_iff_path)
+                    front_img = _data_url_to_img(front_b64)
+                    side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+                    gen = generate_cyberface_textures(
+                        front_photo=front_img,
+                        side_photo=side_img,
+                        base_diffuse=cf.extract_role_image("face_diffuse"),
+                        base_normal=cf.extract_role_image("face_normal"),
+                        base_body=cf.extract_role_image("body_arms"),
+                        base_ao=cf.extract_role_image("face_ao"),
+                        params=body.get("face_params", {}),
+                    )
+                    cf.replace_role_image("face_diffuse", gen["face_diffuse"])
+                    cf.replace_role_image("face_normal", gen["face_normal"])
+                    if gen["body_arms"] is not None:
+                        cf.replace_role_image("body_arms", gen["body_arms"])
+                    cf.save(out_iff_path)
 
                 # 2. Update .ROS roster file (with automatic backup + CRC32 recalculation)
                 rf = RosterFile.from_file(ros_path)
@@ -328,8 +361,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 height_in = int(player_cfg.get("height_in", 2))
                 height_cm = (height_ft * 12 + height_in) * 2.54
 
-                target_pid_raw = player_cfg.get("target_pid")
-                target_pid = int(target_pid_raw) if target_pid_raw not in (None, "", -1) else None
+                def _opt_pid(val: Any) -> int | None:
+                    return int(val) if val not in (None, "", -1, "-1") else None
+
+                target_pid = _opt_pid(player_cfg.get("target_pid"))
+                if not front_b64 and target_pid is None:
+                    self._send_json({"error": "Please upload a Front Face photo before importing a new player."}, status=400)
+                    return
+
+                dunk_pkgs_raw = player_cfg.get("dunk_packages")
+                dunk_pkgs = [int(x) for x in dunk_pkgs_raw] if isinstance(dunk_pkgs_raw, list) and len(dunk_pkgs_raw) > 0 else None
 
                 upsert_res = rf.upsert_custom_player(
                     first_name=str(player_cfg.get("first_name", "My")),
@@ -347,20 +388,28 @@ class StudioHandler(BaseHTTPRequestHandler):
                     birth_month=int(player_cfg.get("birth_month", 6)),
                     birth_day=int(player_cfg.get("birth_day", 15)),
                     ratings=player_cfg.get("ratings", ARCHETYPE_PRESETS["all_around_star"]),
+                    tendencies=player_cfg.get("tendencies"),
+                    dunk_packages=dunk_pkgs,
+                    anim_shooting_pid=_opt_pid(player_cfg.get("anim_shooting_pid")),
+                    anim_moves_pid=_opt_pid(player_cfg.get("anim_moves_pid")),
+                    anim_dunks_pid=_opt_pid(player_cfg.get("anim_dunks_pid")),
+                    copy_hotzones_pid=_opt_pid(player_cfg.get("copy_hotzones_pid")),
                     assignment_mode=str(player_cfg.get("assignment_mode", "custom_team")),
                     team_id=int(player_cfg.get("team_id", 34)) if player_cfg.get("team_id") is not None else None,
                     make_starter=bool(player_cfg.get("make_starter", True)),
                     custom_team_city=str(player_cfg.get("custom_team_city", "")),
                     custom_team_name=str(player_cfg.get("custom_team_name", "")),
                     custom_team_abbr=str(player_cfg.get("custom_team_abbr", "")),
+                    custom_team_color1=str(player_cfg.get("custom_team_color1", "")),
+                    custom_team_color2=str(player_cfg.get("custom_team_color2", "")),
                     target_pid=target_pid,
                 )
                 save_res = rf.save(ros_path, make_backup=True)
 
                 self._send_json({
                     "ok": True,
-                    "iff_path": str(out_iff_path),
-                    "iff_size": out_iff_path.stat().st_size,
+                    "iff_path": str(out_iff_path) if front_b64 else None,
+                    "iff_size": out_iff_path.stat().st_size if (front_b64 and out_iff_path.exists()) else 0,
                     "player": upsert_res,
                     "roster": save_res,
                     "next_steps": [
@@ -369,6 +418,86 @@ class StudioHandler(BaseHTTPRequestHandler):
                         f"Find {upsert_res['name']} on {upsert_res['team'].get('label', 'your selected team')} and play!",
                     ],
                 })
+                return
+
+            if parsed.path == "/api/player-dna":
+                ros_path = Path(body.get("ros_path", ""))
+                pid = int(body.get("pid", 173))
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster file not found: {ros_path}"}, status=404)
+                    return
+                rf = RosterFile.from_file(ros_path)
+                self._send_json({"ok": True, "dna": rf.read_player_dna(pid)})
+                return
+
+            if parsed.path == "/api/team-details":
+                ros_path = Path(body.get("ros_path", ""))
+                game_dir = Path(body.get("game_dir", ""))
+                tid = int(body.get("tid", 34))
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster file not found: {ros_path}"}, status=404)
+                    return
+                rf = RosterFile.from_file(ros_path)
+                details = rf.read_team_details(tid)
+                home_p = game_dir / details["home_jersey_file"]
+                away_p = game_dir / details["away_jersey_file"]
+                details["home_jersey_exists"] = home_p.exists()
+                details["away_jersey_exists"] = away_p.exists()
+                details["logos_large_exists"] = (game_dir / "logos_large.iff").exists()
+                self._send_json({"ok": True, "team": details})
+                return
+
+            if parsed.path == "/api/save-team":
+                ros_path = Path(body.get("ros_path", ""))
+                tid = int(body.get("tid", 34))
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster file not found: {ros_path}"}, status=404)
+                    return
+                rf = RosterFile.from_file(ros_path)
+                city = str(body.get("city", "")).strip()
+                name = str(body.get("name", "")).strip()
+                abbr = str(body.get("abbr", "")).strip()
+                if city or name or abbr:
+                    rf.rename_team(tid, city, name, abbr)
+                color1 = str(body.get("color1", "")).strip()
+                color2 = str(body.get("color2", "")).strip()
+                if color1 or color2:
+                    rf.set_team_colors(tid, color1, color2)
+
+                for add_pid in body.get("add_player_pids", []):
+                    p = rf.read_player(int(add_pid))
+                    rf.add_player_to_team(int(add_pid), tid, make_starter=False, pos1=p["pos1"])
+                for rem_pid in body.get("remove_player_pids", []):
+                    rf.release_player_to_free_agency(int(rem_pid))
+                starter_pids = body.get("starter_pids")
+                if isinstance(starter_pids, list) and len(starter_pids) == 5:
+                    rf.set_team_starters(tid, [int(x) for x in starter_pids])
+
+                save_res = rf.save(ros_path, make_backup=True)
+                self._send_json({
+                    "ok": True,
+                    "team": rf.read_team_details(tid),
+                    "roster": save_res,
+                })
+                return
+
+            if parsed.path == "/api/save-team-design":
+                tid = int(body.get("tid", 34))
+                out_dir = EXPORTS_DIR / f"team_{tid:02d}"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                saved_files: list[str] = []
+                for key, fname in (
+                    ("logo_png", "team_logo.png"),
+                    ("home_jersey_png", "jersey_home_preview.png"),
+                    ("away_jersey_png", "jersey_away_preview.png"),
+                ):
+                    b64 = body.get(key)
+                    if b64:
+                        img = _data_url_to_img(b64)
+                        fp = out_dir / fname
+                        img.save(fp, format="PNG")
+                        saved_files.append(str(fp))
+                self._send_json({"ok": True, "export_dir": str(out_dir), "files": saved_files})
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND)

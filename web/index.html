@@ -40,8 +40,9 @@
 
   <nav class="step-tabs">
     <button class="tab-btn active" data-tab="face"><span>1</span> Face Studio</button>
-    <button class="tab-btn" data-tab="attributes"><span>2</span> Player Bio &amp; Attributes</button>
-    <button class="tab-btn" data-tab="import"><span>3</span> Team &amp; Import to NBA 2K14</button>
+    <button class="tab-btn" data-tab="attributes"><span>2</span> Player DNA (Ratings, Tendencies &amp; Animations)</button>
+    <button class="tab-btn" data-tab="team"><span>3</span> Team Studio (Colors, Roster, Logo &amp; Jerseys)</button>
+    <button class="tab-btn" data-tab="import"><span>4</span> Import to NBA 2K14</button>
   </nav>
 
   <main class="studio-main">
@@ -191,15 +192,44 @@
           </div>
 
           <div class="next-step-bar">
-            <button class="btn btn-primary" onclick="switchTab('attributes')">Next: Player Bio &amp; Attributes →</button>
+            <button class="btn btn-primary" onclick="switchTab('attributes')">Next: Player DNA (Ratings, Tendencies &amp; Animations) →</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 2: ATTRIBUTES -->
+    <!-- TAB 2: PLAYER DNA (BIO, ATTRIBUTES, TENDENCIES & ANIMATIONS) -->
     <section class="tab-panel" id="tab-attributes">
-      <div class="bio-grid">
+      <!-- Clone From Any NBA Player DNA Bar -->
+      <div class="card dna-clone-card">
+        <div class="card-header-row">
+          <div>
+            <h2>🧬 Copy DNA From Any NBA 2K14 Player</h2>
+            <p class="hint" style="margin:0;">Search any of the 1,200+ players in your roster (Kobe, Michael Jordan, Curry, LeBron, Kyrie, Vince Carter, Dirk...) and copy their exact Attributes, Tendencies, Animations &amp; Hot Zones.</p>
+          </div>
+          <span class="badge" id="dnaSourceBadge">Template: Kobe Bryant</span>
+        </div>
+
+        <div class="dna-clone-grid">
+          <div class="dna-search-wrap">
+            <input type="text" id="dnaSearchInput" placeholder="Search player (e.g. Kobe Bryant, Michael Jordan, Stephen Curry, Kyrie Irving)..." autocomplete="off" />
+            <div id="dnaSearchResults" class="search-dropdown" style="display:none;"></div>
+          </div>
+          <div class="dna-checks">
+            <label class="checkbox-label"><input type="checkbox" id="copyAttrCheck" checked /><span>Attributes (42)</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyTendCheck" checked /><span>Tendencies (58)</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyShootAnimCheck" checked /><span>Jumpshot &amp; FT</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyMovesAnimCheck" checked /><span>Dribble &amp; Moves</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyDunksAnimCheck" checked /><span>Dunk Packages</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyHotZonesCheck" checked /><span>Hot Zones</span></label>
+          </div>
+          <div>
+            <button id="copyDnaBtn" class="btn btn-accent" disabled>Copy Selected DNA</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bio-grid" style="margin-top:16px;">
         <div class="card">
           <h2>Player Bio &amp; Appearance</h2>
           <div class="form-row-2">
@@ -280,10 +310,10 @@
             <div class="form-group">
               <label for="bodyTypeSelect">Body Type</label>
               <select id="bodyTypeSelect">
-                <option value="0">Normal</option>
-                <option value="1">Thin</option>
-                <option value="2" selected>Athletic / Muscular</option>
-                <option value="3">Heavy / Broad</option>
+                <option value="0">Normal / Slim</option>
+                <option value="1" selected>Athletic</option>
+                <option value="2">Stocky</option>
+                <option value="3">Muscular / Broad</option>
               </select>
             </div>
             <div class="form-group">
@@ -312,38 +342,262 @@
 
           <div class="form-group">
             <label for="targetPidSelect">Roster Slot Mode</label>
-            <select id="targetPidSelect">
-              <option value="">Create Brand-New Player (uses unused blank slot — zero NBA players replaced)</option>
-            </select>
+            <div class="ros-input-row">
+              <select id="targetPidSelect">
+                <option value="">Create Brand-New Player (uses unused blank slot — zero NBA players replaced)</option>
+              </select>
+              <button id="loadExistingPlayerBtn" class="btn btn-secondary" style="white-space:nowrap; display:none;">Load Player</button>
+            </div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header-row">
-            <h2>Skill Attributes (All 42 NBA 2K14 Ratings)</h2>
+            <div class="subtab-bar">
+              <button class="subtab-btn active" data-subtab="ratings">Attributes (42)</button>
+              <button class="subtab-btn" data-subtab="tendencies">Tendencies (58)</button>
+              <button class="subtab-btn" data-subtab="animations">Animations &amp; Dunks</button>
+            </div>
             <div class="ovr-chip">Est. OVR <strong id="estOvr">88</strong></div>
           </div>
 
-          <div class="preset-bar">
-            <span>Quick Archetype:</span>
-            <button class="btn-chip" data-preset="all_around_star">All-Around Star</button>
-            <button class="btn-chip" data-preset="sharpshooter">Sharpshooter</button>
-            <button class="btn-chip" data-preset="athletic_slasher">Athletic Slasher</button>
-            <button class="btn-chip" data-preset="playmaker_pg">Playmaker PG</button>
-            <button class="btn-chip" data-preset="dominant_big">Dominant Big</button>
-            <button class="btn-chip btn-chip-gold" data-preset="demigod_99">99 Legend</button>
+          <!-- SUBTAB 2A: ATTRIBUTES -->
+          <div class="subtab-panel active" id="subtab-ratings">
+            <div class="preset-bar">
+              <span>Quick Archetype:</span>
+              <button class="btn-chip" data-preset="all_around_star">All-Around Star</button>
+              <button class="btn-chip" data-preset="sharpshooter">Sharpshooter</button>
+              <button class="btn-chip" data-preset="athletic_slasher">Athletic Slasher</button>
+              <button class="btn-chip" data-preset="playmaker_pg">Playmaker PG</button>
+              <button class="btn-chip" data-preset="dominant_big">Dominant Big</button>
+              <button class="btn-chip btn-chip-gold" data-preset="demigod_99">99 Legend</button>
+            </div>
+            <div id="ratingsContainer" class="ratings-container"></div>
           </div>
 
-          <div id="ratingsContainer" class="ratings-container"></div>
+          <!-- SUBTAB 2B: TENDENCIES -->
+          <div class="subtab-panel" id="subtab-tendencies">
+            <div class="preset-bar">
+              <span>Tendency Preset:</span>
+              <button class="btn-chip" data-tend-preset="all_around_star">All-Around Star</button>
+              <button class="btn-chip" data-tend-preset="sharpshooter">Sharpshooter</button>
+              <button class="btn-chip" data-tend-preset="athletic_slasher">Athletic Slasher</button>
+              <button class="btn-chip" data-tend-preset="playmaker_pg">Playmaker PG</button>
+              <button class="btn-chip" data-tend-preset="dominant_big">Dominant Big</button>
+            </div>
+            <div id="tendenciesContainer" class="ratings-container"></div>
+          </div>
+
+          <!-- SUBTAB 2C: SIGNATURE ANIMATIONS & DUNKS -->
+          <div class="subtab-panel" id="subtab-animations">
+            <p class="hint" style="margin-top:10px;">Mix and match real NBA 2K14 signature animations from different legends (e.g., <strong>Curry's Jumpshot</strong> + <strong>Kyrie's Dribble Moves</strong> + <strong>Vince Carter's 15 Dunk Packages</strong>)!</p>
+
+            <div class="anim-slots-grid">
+              <div class="anim-slot-card">
+                <div class="anim-slot-title">🎯 Shooting Form &amp; Free Throw</div>
+                <div class="anim-slot-val" id="animShootingLabel">Default (Kobe Bryant)</div>
+                <button class="btn btn-secondary btn-sm" id="clearAnimShootingBtn">Reset</button>
+              </div>
+              <div class="anim-slot-card">
+                <div class="anim-slot-title">⚡ Dribble, Layup &amp; Post Moves</div>
+                <div class="anim-slot-val" id="animMovesLabel">Default (Kobe Bryant)</div>
+                <button class="btn btn-secondary btn-sm" id="clearAnimMovesBtn">Reset</button>
+              </div>
+              <div class="anim-slot-card">
+                <div class="anim-slot-title">🔥 15 Dunk Packages</div>
+                <div class="anim-slot-val" id="animDunksLabel">Default (Kobe Bryant)</div>
+                <button class="btn btn-secondary btn-sm" id="clearAnimDunksBtn">Reset</button>
+              </div>
+              <div class="anim-slot-card">
+                <div class="anim-slot-title">🟥 Court Hot Zones</div>
+                <div class="anim-slot-val" id="animHotZonesLabel">Default (Kobe Bryant)</div>
+                <button class="btn btn-secondary btn-sm" id="clearAnimHotZonesBtn">Reset</button>
+              </div>
+            </div>
+
+            <h3>Quick NBA Star Animation Presets</h3>
+            <p class="hint">Click a star to assign their animations to a specific category (or all animations at once):</p>
+            <div class="anim-target-row">
+              <span>Apply star clicks to:</span>
+              <select id="animClickTarget" style="max-width:260px;">
+                <option value="all">All Animations + Hot Zones</option>
+                <option value="shooting">Shooting Form &amp; Free Throw only</option>
+                <option value="moves">Dribble, Layup &amp; Post Moves only</option>
+                <option value="dunks">15 Dunk Packages only</option>
+                <option value="hotzones">Hot Zones only</option>
+              </select>
+            </div>
+            <div id="starAnimShortcuts" class="star-shortcuts-grid"></div>
+
+            <h3>Direct 15-Slot Dunk Package IDs (0 = None, 1–63 = 2K14 Package ID)</h3>
+            <div id="dunkSlotsGrid" class="dunk-slots-grid"></div>
+          </div>
 
           <div class="next-step-bar">
-            <button class="btn btn-primary" onclick="switchTab('import')">Next: Choose Team &amp; Import →</button>
+            <button class="btn btn-secondary" onclick="switchTab('team')">Team Studio (Colors, Roster &amp; Jerseys) →</button>
+            <button class="btn btn-primary" onclick="switchTab('import')">Skip to Import →</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 3: TEAM & ONE-CLICK IMPORT -->
+    <!-- TAB 3: TEAM STUDIO (CUSTOM TEAM, COLORS, ROSTER, LOGO & JERSEY DESIGNER) -->
+    <section class="tab-panel" id="tab-team">
+      <div class="team-studio-grid">
+        <!-- Left column: Roster1.ROS Team Bio, Colors & Roster Manager -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2>🏟️ Custom Team Builder (Roster1.ROS)</h2>
+            <span class="badge" id="teamArtIdBadge">Art ID: --</span>
+          </div>
+          <p class="hint">Customize any team slot's City, Name, Abbreviation, Primary/Secondary Colors, Starting 5, and full roster directly inside your <code>.ROS</code> file.</p>
+
+          <div class="form-group">
+            <label for="teamStudioSelect">Select Team Slot to Edit (Euroleague / Special / Classic / NBA)</label>
+            <select id="teamStudioSelect"></select>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="tsCityInput">City (max 16)</label>
+              <input type="text" id="tsCityInput" maxlength="16" placeholder="Manila" />
+            </div>
+            <div class="form-group">
+              <label for="tsNameInput">Team Name (max 16)</label>
+              <input type="text" id="tsNameInput" maxlength="16" placeholder="Kings" />
+            </div>
+            <div class="form-group">
+              <label for="tsAbbrInput">Abbrev (3–4)</label>
+              <input type="text" id="tsAbbrInput" maxlength="4" placeholder="MNL" />
+            </div>
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="tsColor1Input">Primary Team Color (<code>.ROS</code>)</label>
+              <div class="color-picker-row">
+                <input type="color" id="tsColor1Input" value="#1c3e56" />
+                <input type="text" id="tsColor1Hex" value="#1c3e56" maxlength="7" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="tsColor2Input">Secondary Team Color (<code>.ROS</code>)</label>
+              <div class="color-picker-row">
+                <input type="color" id="tsColor2Input" value="#fcb654" />
+                <input type="text" id="tsColor2Hex" value="#fcb654" maxlength="7" />
+              </div>
+            </div>
+          </div>
+
+          <h3>Team Roster &amp; Draft Players</h3>
+          <div class="dna-search-wrap" style="margin-bottom:10px;">
+            <input type="text" id="teamAddPlayerSearch" placeholder="Search any player in Roster1.ROS to add to this team..." autocomplete="off" />
+            <div id="teamAddPlayerResults" class="search-dropdown" style="display:none;"></div>
+          </div>
+          <div id="teamRosterList" class="team-roster-list"></div>
+
+          <div class="btn-row" style="margin-top:14px;">
+            <button id="saveTeamBtn" class="btn btn-accent">💾 Save Team Name, Colors &amp; Roster to .ROS</button>
+          </div>
+          <div id="teamSaveResult" class="result-box" style="display:none; margin-top:12px;"></div>
+        </div>
+
+        <!-- Right column: Logo Uploader & Interactive Home/Away Jersey Designer -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2>👕 Custom Logo &amp; Jersey Designer</h2>
+            <div class="subtab-bar">
+              <button class="subtab-btn active" id="jerseyViewHome">Home Jersey</button>
+              <button class="subtab-btn" id="jerseyViewAway">Away Jersey</button>
+            </div>
+          </div>
+          <p class="hint" id="jerseyIffInfo">Upload a transparent PNG team logo and design matching Home &amp; Away uniforms live.</p>
+
+          <div class="jersey-designer-layout">
+            <div class="jersey-canvas-col">
+              <canvas id="jerseyCanvas" width="460" height="520"></canvas>
+              <div class="btn-row" style="margin-top:10px;">
+                <button id="syncTeamColorsBtn" class="btn btn-secondary">Sync Team Colors</button>
+                <button id="saveTeamDesignBtn" class="btn btn-primary">Save Logo &amp; Jersey PNGs</button>
+              </div>
+              <div id="designSaveNote" class="hint" style="margin-top:8px;"></div>
+            </div>
+
+            <div class="jersey-controls-col">
+              <label class="upload-box" id="logoDrop" style="height:105px; margin-bottom:12px;">
+                <input type="file" id="teamLogoInput" accept="image/*" hidden />
+                <div class="upload-inner" id="logoDropInner">
+                  <div class="upload-icon">🛡️</div>
+                  <strong>Upload Team Logo</strong>
+                  <span>PNG with transparent background works best</span>
+                </div>
+                <img id="teamLogoThumb" class="upload-thumb" style="display:none; object-fit:contain; padding:8px;" alt="Team Logo" />
+              </label>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="jBaseColor">Jersey Base</label>
+                  <input type="color" id="jBaseColor" value="#f8fafc" />
+                </div>
+                <div class="form-group">
+                  <label for="jAccentColor">Side / Stripe Accent</label>
+                  <input type="color" id="jAccentColor" value="#1c3e56" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="jTrimColor">Collar / Trim</label>
+                  <input type="color" id="jTrimColor" value="#fcb654" />
+                </div>
+                <div class="form-group">
+                  <label for="jTextColor">Wordmark &amp; Number</label>
+                  <input type="color" id="jTextColor" value="#1c3e56" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="jPatternSelect">Jersey Design Pattern</label>
+                <select id="jPatternSelect">
+                  <option value="side_panels">Modern Side Panels</option>
+                  <option value="classic">Classic Solid + Trim</option>
+                  <option value="pinstripes">Retro Pinstripes</option>
+                  <option value="chest_band">Classic Chest Band</option>
+                  <option value="chevron">V-Chevron Stripes</option>
+                </select>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="jWordmarkInput">Chest Text</label>
+                  <input type="text" id="jWordmarkInput" maxlength="16" value="MANILA" />
+                </div>
+                <div class="form-group">
+                  <label for="jNumberInput">Preview #</label>
+                  <input type="text" id="jNumberInput" maxlength="2" value="23" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="jLogoPlaceSelect">Logo Placement</label>
+                <select id="jLogoPlaceSelect">
+                  <option value="chest_center">Chest Center + Shorts</option>
+                  <option value="left_chest">Left Chest Badge + Shorts</option>
+                  <option value="shorts_only">Shorts Side Only</option>
+                  <option value="none">None</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="next-step-bar">
+            <button class="btn btn-primary" onclick="switchTab('import')">Next: Import Player to NBA 2K14 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TEAM & ONE-CLICK IMPORT -->
     <section class="tab-panel" id="tab-import">
       <div class="import-grid">
         <div class="card">
@@ -354,7 +608,7 @@
             <label class="mode-card selected" data-mode="custom_team">
               <input type="radio" name="assignMode" value="custom_team" checked />
               <strong>Custom Team (Recommended)</strong>
-              <span>Repurpose a Euroleague / Classic / 2K Sports slot with your own team name—all 30 NBA teams stay untouched!</span>
+              <span>Repurpose a Euroleague / Classic / 2K Sports slot with your own team name &amp; colors—all 30 NBA teams stay untouched!</span>
             </label>
             <label class="mode-card" data-mode="nba_team">
               <input type="radio" name="assignMode" value="nba_team" />
@@ -374,8 +628,8 @@
           </div>
 
           <div id="customTeamRenameBox" class="rename-box">
-            <h3>Optional: Rename Your Custom Team</h3>
-            <p class="hint">Leave blank to keep the slot's existing team name, or enter your own squad name!</p>
+            <h3>Optional: Rename &amp; Recolor Your Custom Team</h3>
+            <p class="hint">Leave blank to keep the slot's existing team name, or enter your own squad name &amp; colors!</p>
             <div class="form-row-3">
               <div class="form-group">
                 <label for="customTeamCity">City (max 16)</label>
@@ -388,6 +642,16 @@
               <div class="form-group">
                 <label for="customTeamAbbr">Abbrev (3–4)</label>
                 <input type="text" id="customTeamAbbr" maxlength="4" placeholder="MNL" />
+              </div>
+            </div>
+            <div class="form-row-2" style="margin-top:6px;">
+              <div class="form-group">
+                <label for="customTeamColor1">Primary Team Color</label>
+                <input type="color" id="customTeamColor1" value="#1c3e56" />
+              </div>
+              <div class="form-group">
+                <label for="customTeamColor2">Secondary Team Color</label>
+                <input type="color" id="customTeamColor2" value="#fcb654" />
               </div>
             </div>
           </div>

@@ -143,6 +143,172 @@ ARCHETYPE_PRESETS: dict[str, dict[str, int]] = {
     "demigod_99": {k: 99 for k, _, _ in RATING_FIELDS},
 }
 
+# Exact verified NBA 2K14 58-tendency table starting at PortraitID + 365B + 4b (8-bit 0..99 values)
+TENDENCY_FIELDS: list[tuple[str, str, str]] = [
+    ("t_shot", "Overall Shot", "Scoring"),
+    ("t_shot_close", "Shot Close", "Scoring"),
+    ("t_floater", "Floater / Runner", "Scoring"),
+    ("t_shot_mid", "Shot Mid-Range", "Scoring"),
+    ("t_shot_3pt", "Shot 3PT", "Scoring"),
+    ("t_drive_lane", "Drive the Lane", "Driving"),
+    ("t_drive_right", "Drive Right vs Left", "Driving"),
+    ("t_pullup", "Pull-Up / Off Dribble", "Scoring"),
+    ("t_pump_fake", "Pump Fake", "Scoring"),
+    ("t_triple_threat_jab", "Triple Threat Jab", "Driving"),
+    ("t_triple_threat_idle", "Triple Threat Pass / Idle", "Playmaking"),
+    ("t_triple_threat_shoot", "Triple Threat Shoot", "Scoring"),
+    ("t_sizeup", "Sizeup / Iso Setup", "Driving"),
+    ("t_crossover", "Crossover", "Driving"),
+    ("t_spin", "Spin Move", "Driving"),
+    ("t_stepback", "Stepback", "Driving"),
+    ("t_half_spin", "Half Spin", "Driving"),
+    ("t_double_cross", "Double Crossover", "Driving"),
+    ("t_behind_back", "Behind the Back", "Driving"),
+    ("t_hesitation", "Hesitation", "Driving"),
+    ("t_in_and_out", "In and Out", "Driving"),
+    ("t_dribble_drive", "Attack Off Dribble", "Driving"),
+    ("t_dribble_combo", "Dribble Combo", "Driving"),
+    ("t_finish_strong", "Finish / Use Glass", "Finishing"),
+    ("t_attack_basket", "Attack Basket", "Finishing"),
+    ("t_pass_out", "Pass Out of Drive", "Playmaking"),
+    ("t_euro_hop_layup", "Acrobatic / Euro Layup", "Finishing"),
+    ("t_driving_dunk", "Driving Dunk", "Finishing"),
+    ("t_crash_hustle", "Crash / Hustle", "Finishing"),
+    ("t_draw_foul", "Draw Foul", "Finishing"),
+    ("t_post_up", "Post Up", "Post Game"),
+    ("t_post_balance", "Post Side Balance", "Post Game"),
+    ("t_post_dropstep", "Post Dropstep", "Post Game"),
+    ("t_post_spin", "Post Spin", "Post Game"),
+    ("t_post_hop", "Post Hop Shot", "Post Game"),
+    ("t_post_faceup", "Post Faceup", "Post Game"),
+    ("t_post_stepback", "Post Stepback", "Post Game"),
+    ("t_post_backdown", "Post Backdown", "Post Game"),
+    ("t_post_drive", "Post Drive", "Post Game"),
+    ("t_post_hook", "Post Hook / Shimmy", "Post Game"),
+    ("t_post_up_under", "Post Up-and-Under", "Post Game"),
+    ("t_post_fadeaway", "Post Fadeaway", "Post Game"),
+    ("t_post_pass", "Pass Out of Post", "Post Game"),
+    ("t_post_shimmy", "Post Shimmy Fade", "Post Game"),
+    ("t_putback_tip", "Putback / Offensive Crash", "Finishing"),
+    ("t_touches", "Touches", "Playmaking"),
+    ("t_standing_dunk", "Standing / Alley-Oop Dunk", "Finishing"),
+    ("t_attack_rim", "Attack Rim Aggression", "Finishing"),
+    ("t_play_pass_lane", "Play Passing Lane", "Defense"),
+    ("t_take_charge", "Take Charge", "Defense"),
+    ("t_on_ball_steal", "On-Ball Steal", "Defense"),
+    ("t_contest_shot", "Contest Shot", "Defense"),
+    ("t_commit_foul", "Commit Foul", "Defense"),
+    ("t_help_defense", "Help Defense / Hard Foul", "Defense"),
+    ("t_block_shot", "Block Shot", "Defense"),
+    ("t_use_pick", "Use Pick & Roll", "Playmaking"),
+    ("t_flashy_pass", "Flashy Pass", "Playmaking"),
+    ("t_alley_oop_pass", "Dish / Alley-Oop Pass", "Playmaking"),
+]
+
+TENDENCY_KEY_TO_IDX = {k: i for i, (k, _, _) in enumerate(TENDENCY_FIELDS)}
+
+TENDENCY_PRESETS: dict[str, dict[str, int]] = {
+    "all_around_star": {
+        "t_shot": 92, "t_shot_close": 65, "t_floater": 30, "t_shot_mid": 75, "t_shot_3pt": 65,
+        "t_drive_lane": 85, "t_drive_right": 52, "t_pullup": 80, "t_pump_fake": 35,
+        "t_triple_threat_jab": 45, "t_triple_threat_idle": 55, "t_triple_threat_shoot": 45,
+        "t_sizeup": 65, "t_crossover": 60, "t_spin": 45, "t_stepback": 60, "t_half_spin": 40,
+        "t_double_cross": 55, "t_behind_back": 45, "t_hesitation": 45, "t_in_and_out": 30,
+        "t_dribble_drive": 55, "t_dribble_combo": 35, "t_finish_strong": 75, "t_attack_basket": 72,
+        "t_pass_out": 28, "t_euro_hop_layup": 65, "t_driving_dunk": 75, "t_crash_hustle": 50,
+        "t_draw_foul": 82, "t_post_up": 45, "t_post_balance": 50, "t_post_dropstep": 10,
+        "t_post_spin": 15, "t_post_hop": 25, "t_post_faceup": 25, "t_post_stepback": 10,
+        "t_post_backdown": 25, "t_post_drive": 20, "t_post_hook": 15, "t_post_up_under": 10,
+        "t_post_fadeaway": 35, "t_post_pass": 20, "t_post_shimmy": 15, "t_putback_tip": 25,
+        "t_touches": 88, "t_standing_dunk": 55, "t_attack_rim": 85, "t_play_pass_lane": 78,
+        "t_take_charge": 20, "t_on_ball_steal": 74, "t_contest_shot": 80, "t_commit_foul": 25,
+        "t_help_defense": 72, "t_block_shot": 45, "t_use_pick": 75, "t_flashy_pass": 55,
+        "t_alley_oop_pass": 80,
+    },
+    "sharpshooter": {
+        "t_shot": 90, "t_shot_close": 25, "t_floater": 25, "t_shot_mid": 80, "t_shot_3pt": 96,
+        "t_drive_lane": 55, "t_drive_right": 50, "t_pullup": 90, "t_pump_fake": 25,
+        "t_triple_threat_jab": 25, "t_triple_threat_idle": 65, "t_triple_threat_shoot": 35,
+        "t_sizeup": 55, "t_crossover": 45, "t_spin": 20, "t_stepback": 75, "t_half_spin": 25,
+        "t_double_cross": 50, "t_behind_back": 25, "t_hesitation": 30, "t_in_and_out": 20,
+        "t_dribble_drive": 35, "t_dribble_combo": 30, "t_finish_strong": 70, "t_attack_basket": 40,
+        "t_pass_out": 60, "t_euro_hop_layup": 35, "t_driving_dunk": 15, "t_crash_hustle": 35,
+        "t_draw_foul": 65, "t_post_up": 5, "t_post_balance": 50, "t_post_dropstep": 0,
+        "t_post_spin": 0, "t_post_hop": 5, "t_post_faceup": 15, "t_post_stepback": 10,
+        "t_post_backdown": 5, "t_post_drive": 5, "t_post_hook": 5, "t_post_up_under": 0,
+        "t_post_fadeaway": 15, "t_post_pass": 10, "t_post_shimmy": 5, "t_putback_tip": 5,
+        "t_touches": 82, "t_standing_dunk": 5, "t_attack_rim": 45, "t_play_pass_lane": 72,
+        "t_take_charge": 30, "t_on_ball_steal": 68, "t_contest_shot": 65, "t_commit_foul": 30,
+        "t_help_defense": 45, "t_block_shot": 20, "t_use_pick": 88, "t_flashy_pass": 50,
+        "t_alley_oop_pass": 85,
+    },
+    "athletic_slasher": {
+        "t_shot": 92, "t_shot_close": 85, "t_floater": 35, "t_shot_mid": 55, "t_shot_3pt": 45,
+        "t_drive_lane": 98, "t_drive_right": 52, "t_pullup": 65, "t_pump_fake": 25,
+        "t_triple_threat_jab": 40, "t_triple_threat_idle": 65, "t_triple_threat_shoot": 35,
+        "t_sizeup": 75, "t_crossover": 75, "t_spin": 65, "t_stepback": 65, "t_half_spin": 55,
+        "t_double_cross": 75, "t_behind_back": 55, "t_hesitation": 55, "t_in_and_out": 40,
+        "t_dribble_drive": 70, "t_dribble_combo": 45, "t_finish_strong": 85, "t_attack_basket": 85,
+        "t_pass_out": 15, "t_euro_hop_layup": 82, "t_driving_dunk": 99, "t_crash_hustle": 55,
+        "t_draw_foul": 92, "t_post_up": 45, "t_post_balance": 50, "t_post_dropstep": 15,
+        "t_post_spin": 20, "t_post_hop": 20, "t_post_faceup": 20, "t_post_stepback": 10,
+        "t_post_backdown": 35, "t_post_drive": 30, "t_post_hook": 20, "t_post_up_under": 10,
+        "t_post_fadeaway": 25, "t_post_pass": 20, "t_post_shimmy": 15, "t_putback_tip": 45,
+        "t_touches": 88, "t_standing_dunk": 92, "t_attack_rim": 99, "t_play_pass_lane": 85,
+        "t_take_charge": 20, "t_on_ball_steal": 80, "t_contest_shot": 90, "t_commit_foul": 20,
+        "t_help_defense": 75, "t_block_shot": 65, "t_use_pick": 70, "t_flashy_pass": 60,
+        "t_alley_oop_pass": 85,
+    },
+    "playmaker_pg": {
+        "t_shot": 78, "t_shot_close": 45, "t_floater": 65, "t_shot_mid": 65, "t_shot_3pt": 55,
+        "t_drive_lane": 96, "t_drive_right": 55, "t_pullup": 78, "t_pump_fake": 15,
+        "t_triple_threat_jab": 15, "t_triple_threat_idle": 92, "t_triple_threat_shoot": 8,
+        "t_sizeup": 88, "t_crossover": 82, "t_spin": 65, "t_stepback": 60, "t_half_spin": 50,
+        "t_double_cross": 80, "t_behind_back": 60, "t_hesitation": 65, "t_in_and_out": 40,
+        "t_dribble_drive": 75, "t_dribble_combo": 40, "t_finish_strong": 75, "t_attack_basket": 52,
+        "t_pass_out": 48, "t_euro_hop_layup": 45, "t_driving_dunk": 20, "t_crash_hustle": 72,
+        "t_draw_foul": 80, "t_post_up": 15, "t_post_balance": 50, "t_post_dropstep": 0,
+        "t_post_spin": 0, "t_post_hop": 15, "t_post_faceup": 45, "t_post_stepback": 5,
+        "t_post_backdown": 15, "t_post_drive": 15, "t_post_hook": 5, "t_post_up_under": 0,
+        "t_post_fadeaway": 15, "t_post_pass": 15, "t_post_shimmy": 10, "t_putback_tip": 10,
+        "t_touches": 99, "t_standing_dunk": 5, "t_attack_rim": 55, "t_play_pass_lane": 92,
+        "t_take_charge": 35, "t_on_ball_steal": 88, "t_contest_shot": 78, "t_commit_foul": 28,
+        "t_help_defense": 85, "t_block_shot": 20, "t_use_pick": 90, "t_flashy_pass": 85,
+        "t_alley_oop_pass": 99,
+    },
+    "dominant_big": {
+        "t_shot": 92, "t_shot_close": 85, "t_floater": 25, "t_shot_mid": 60, "t_shot_3pt": 15,
+        "t_drive_lane": 35, "t_drive_right": 50, "t_pullup": 15, "t_pump_fake": 25,
+        "t_triple_threat_jab": 30, "t_triple_threat_idle": 40, "t_triple_threat_shoot": 60,
+        "t_sizeup": 10, "t_crossover": 10, "t_spin": 50, "t_stepback": 10, "t_half_spin": 10,
+        "t_double_cross": 5, "t_behind_back": 5, "t_hesitation": 5, "t_in_and_out": 5,
+        "t_dribble_drive": 10, "t_dribble_combo": 5, "t_finish_strong": 98, "t_attack_basket": 80,
+        "t_pass_out": 20, "t_euro_hop_layup": 35, "t_driving_dunk": 92, "t_crash_hustle": 30,
+        "t_draw_foul": 85, "t_post_up": 96, "t_post_balance": 50, "t_post_dropstep": 35,
+        "t_post_spin": 40, "t_post_hop": 25, "t_post_faceup": 45, "t_post_stepback": 10,
+        "t_post_backdown": 65, "t_post_drive": 30, "t_post_hook": 65, "t_post_up_under": 30,
+        "t_post_fadeaway": 45, "t_post_pass": 30, "t_post_shimmy": 25, "t_putback_tip": 75,
+        "t_touches": 65, "t_standing_dunk": 99, "t_attack_rim": 95, "t_play_pass_lane": 65,
+        "t_take_charge": 10, "t_on_ball_steal": 62, "t_contest_shot": 95, "t_commit_foul": 35,
+        "t_help_defense": 75, "t_block_shot": 85, "t_use_pick": 25, "t_flashy_pass": 10,
+        "t_alley_oop_pass": 25,
+    },
+}
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int] | None:
+    s = hex_color.strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except ValueError:
+        return None
+
+
+def _rgb_to_hex(r: int, g: int, b: int) -> str:
+    return f"#{r:02x}{g:02x}{b:02x}"
+
 
 class BitBuffer:
     """MSB-first bit-level reader/writer matching NBA 2K14's non-byte-aligned .ROS streams."""
@@ -311,6 +477,64 @@ class RosterFile:
             "is_blank": last_name.startswith("****") or first_name.startswith("****"),
         }
 
+    def read_player_tendencies(self, pid: int) -> dict[str, int]:
+        cur = self._player_base(pid)
+        out: dict[str, int] = {}
+        for i, (key, _, _) in enumerate(TENDENCY_FIELDS):
+            val = self.bb.read_bits(cur + (365 + i) * 8 + 4, 8)
+            out[key] = min(99, max(0, val))
+        return out
+
+    def read_player_dunks(self, pid: int) -> list[int]:
+        """Read the 15 NBA 2K14 Dunk Package slots (8-bit each at +172B+1b)."""
+        cur = self._player_base(pid)
+        return [self.bb.read_bits(cur + 172 * 8 + 1 + i * 8, 8) for i in range(15)]
+
+    def read_player_dna(self, pid: int) -> dict[str, Any]:
+        """Read full Player DNA: bio, 42 ratings, 58 tendencies, 15 dunk packages, and shot signature."""
+        p = self.read_player(pid)
+        cur = self._player_base(pid)
+        tendencies = self.read_player_tendencies(pid)
+        dunks = self.read_player_dunks(pid)
+        shot_sig = [self.bb.read_bits(cur + 188 * 8 + i * 7, 7) for i in range(4)]
+        p["tendencies"] = tendencies
+        p["dunk_packages"] = dunks
+        p["shot_signature"] = shot_sig
+        p["active_dunks_count"] = sum(1 for d in dunks if d > 0)
+        return p
+
+    def list_all_players(self) -> list[dict[str, Any]]:
+        """Return compact searchable catalog of all non-blank players in the .ROS file."""
+        team_map = {t["tid"]: t["label"] for t in self.list_teams()}
+        out: list[dict[str, Any]] = []
+        for pid in range(NUM_PLAYERS):
+            cur = self._player_base(pid)
+            ln = self.read_utf16(self.bb.read_bits(cur - 26 * 8, 16))
+            fn = self.read_utf16(self.bb.read_bits(cur - 22 * 8, 16))
+            if not (fn or ln) or ln.startswith("****") or fn.startswith("****"):
+                continue
+            is_fa1 = self.bb.read_bits(cur - 8 * 8, 16)
+            tid1 = self.bb.read_bits(cur - 5 * 8, 8) if is_fa1 == 266 else -1
+            jersey = self.bb.read_bits(cur + 5 * 8 + 4, 8)
+            pos1 = self.bb.read_bits(cur + 25 * 8, 3)
+            cf_id = self.bb.read_bits(cur + 30 * 8 + 2, 16)
+            # Quick OVR proxy from key ratings (off_awareness, def_awareness, speed, shot_mid, shot_3pt, layup, ball_handle)
+            key_idxs = (0, 1, 2, 3, 6, 13, 20, 26, 33, 34, 36)
+            vals = [min(99, max(25, self.bb.read_bits(cur + (323 + idx) * 8 + 4, 8) // 3 + 25)) for idx in key_idxs]
+            ovr_est = int(round(sum(vals) / len(vals)))
+            out.append({
+                "pid": pid,
+                "name": f"{fn} {ln}".strip(),
+                "team_id": tid1,
+                "team_label": team_map.get(tid1, "Free Agent" if tid1 < 0 else f"Team {tid1}"),
+                "pos": POSITIONS[pos1] if pos1 < len(POSITIONS) else "SG",
+                "jersey": jersey,
+                "cf_id": cf_id,
+                "ovr": ovr_est,
+                "is_custom": 966 <= pid <= 1383,
+            })
+        return out
+
     def list_teams(self) -> list[dict[str, Any]]:
         teams: list[dict[str, Any]] = []
         for tid in range(NUM_TEAMS):
@@ -321,6 +545,18 @@ class RosterFile:
             name = self.read_utf16(nm_co)
             abbr = self.read_utf16(ab_co)
             city = self.read_utf16(ct_co)
+
+            art_id = self.bb.read_bits(tcur + 34 * 8, 16)
+            c1 = _rgb_to_hex(
+                self.bb.read_bits(tcur + 50 * 8, 8),
+                self.bb.read_bits(tcur + 51 * 8, 8),
+                self.bb.read_bits(tcur + 52 * 8, 8),
+            )
+            c2 = _rgb_to_hex(
+                self.bb.read_bits(tcur + 54 * 8, 8),
+                self.bb.read_bits(tcur + 55 * 8, 8),
+                self.bb.read_bits(tcur + 56 * 8, 8),
+            )
 
             roster_pids: list[int] = []
             for k in range(20):
@@ -354,10 +590,71 @@ class RosterFile:
                 "abbr": abbr,
                 "label": full_label,
                 "category": cat,
+                "art_id": art_id,
+                "color1": c1,
+                "color2": c2,
                 "player_count": len(roster_pids),
                 "roster_pids": roster_pids,
             })
         return teams
+
+    def read_team_details(self, tid: int) -> dict[str, Any]:
+        """Read full Team Studio record: bio, RGB colors, art_id, active roster, and Starting 5."""
+        tcur = self._team_base(tid)
+        name = self.read_utf16(self.bb.read_bits(tcur, 16))
+        abbr = self.read_utf16(self.bb.read_bits(tcur + 4 * 8, 16))
+        city = self.read_utf16(self.bb.read_bits(tcur + 8 * 8, 16))
+        art_id = self.bb.read_bits(tcur + 34 * 8, 16)
+        c1 = _rgb_to_hex(
+            self.bb.read_bits(tcur + 50 * 8, 8),
+            self.bb.read_bits(tcur + 51 * 8, 8),
+            self.bb.read_bits(tcur + 52 * 8, 8),
+        )
+        c2 = _rgb_to_hex(
+            self.bb.read_bits(tcur + 54 * 8, 8),
+            self.bb.read_bits(tcur + 55 * 8, 8),
+            self.bb.read_bits(tcur + 56 * 8, 8),
+        )
+
+        roster_pids: list[int] = []
+        for k in range(20):
+            hi = self.bb.read_bits(tcur - 82 * 8 + k * 32, 16)
+            lo = self.bb.read_bits(tcur - 82 * 8 + k * 32 + 16, 16)
+            if hi == 0x0103 and lo < NUM_PLAYERS:
+                roster_pids.append(lo)
+
+        starters: list[int] = []
+        for i in range(5):
+            off_b = tcur + (126 + i * 4) * 8
+            if self.bb.read_bits(off_b, 16) == 0x0103:
+                starters.append(self.bb.read_bits(off_b + 16, 16))
+
+        roster_players: list[dict[str, Any]] = []
+        for pid in roster_pids:
+            p = self.read_player(pid)
+            roster_players.append({
+                "pid": pid,
+                "name": f"{p['first_name']} {p['last_name']}".strip(),
+                "pos": POSITIONS[p["pos1"]] if p["pos1"] < len(POSITIONS) else "SG",
+                "jersey": p["jersey"],
+                "cf_id": p["cf_id"],
+                "is_starter": pid in starters,
+                "starter_slot": starters.index(pid) if pid in starters else -1,
+            })
+
+        return {
+            "tid": tid,
+            "city": city,
+            "name": name,
+            "abbr": abbr,
+            "art_id": art_id,
+            "home_jersey_file": f"uh{art_id:03d}.iff",
+            "away_jersey_file": f"ua{art_id:03d}.iff",
+            "color1": c1,
+            "color2": c2,
+            "roster": roster_players,
+            "starting_5": starters,
+        }
 
     def list_custom_players(self) -> list[dict[str, Any]]:
         """List already-created players in the CAP/blank pool (pid 966..1383)."""
@@ -403,15 +700,88 @@ class RosterFile:
     def rename_team(self, tid: int, city: str, name: str, abbr: str) -> None:
         tcur = self._team_base(tid)
         if name.strip():
-            nm_co = self._allocate_team_string_slot(name.strip(), max_chars=16)
-            self.bb.write_bits(tcur, 16, nm_co)
+            existing_nm_co = self.bb.read_bits(tcur, 16)
+            existing_nm = self.read_utf16(existing_nm_co)
+            if existing_nm != name.strip():
+                nm_co = self._allocate_team_string_slot(name.strip(), max_chars=16)
+                self.bb.write_bits(tcur, 16, nm_co)
         if abbr.strip():
-            ab_co = self._allocate_team_string_slot(abbr.strip().upper()[:4], max_chars=4)
-            self.bb.write_bits(tcur + 4 * 8, 16, ab_co)
+            clean_ab = abbr.strip().upper()[:4]
+            existing_ab_co = self.bb.read_bits(tcur + 4 * 8, 16)
+            if self.read_utf16(existing_ab_co) != clean_ab:
+                ab_co = self._allocate_team_string_slot(clean_ab, max_chars=4)
+                self.bb.write_bits(tcur + 4 * 8, 16, ab_co)
         if city.strip():
-            ct_co = self._allocate_team_string_slot(city.strip(), max_chars=16)
-            self.bb.write_bits(tcur + 8 * 8, 16, ct_co)
-            self.bb.write_bits(tcur + 12 * 8, 16, ct_co)
+            existing_ct_co = self.bb.read_bits(tcur + 8 * 8, 16)
+            if self.read_utf16(existing_ct_co) != city.strip():
+                ct_co = self._allocate_team_string_slot(city.strip(), max_chars=16)
+                self.bb.write_bits(tcur + 8 * 8, 16, ct_co)
+                self.bb.write_bits(tcur + 12 * 8, 16, ct_co)
+
+    def set_team_colors(self, tid: int, color1_hex: str | None = None, color2_hex: str | None = None) -> None:
+        """Update Team Primary (+50B..+52B) and Secondary (+54B..+56B) RGB colors in .ROS."""
+        tcur = self._team_base(tid)
+        if color1_hex:
+            rgb1 = _hex_to_rgb(color1_hex)
+            if rgb1:
+                self.bb.write_bits(tcur + 50 * 8, 8, rgb1[0])
+                self.bb.write_bits(tcur + 51 * 8, 8, rgb1[1])
+                self.bb.write_bits(tcur + 52 * 8, 8, rgb1[2])
+        if color2_hex:
+            rgb2 = _hex_to_rgb(color2_hex)
+            if rgb2:
+                self.bb.write_bits(tcur + 54 * 8, 8, rgb2[0])
+                self.bb.write_bits(tcur + 55 * 8, 8, rgb2[1])
+                self.bb.write_bits(tcur + 56 * 8, 8, rgb2[2])
+
+    def set_team_starters(self, tid: int, starter_pids: list[int]) -> None:
+        """Write 5 starter PIDs cleanly into all 6 lineup tables of team tid."""
+        if len(starter_pids) != 5:
+            return
+        tcur = self._team_base(tid)
+        for table_off in (126, 166, 186, 206, 226, 246):
+            for idx, spid in enumerate(starter_pids):
+                off_b = tcur + (table_off + idx * 4) * 8
+                if self.bb.read_bits(off_b, 16) == 0x0103:
+                    self.bb.write_bits(off_b + 16, 16, int(spid))
+
+    def copy_player_dna(
+        self,
+        src_pid: int,
+        dst_pid: int,
+        *,
+        copy_ratings: bool = False,
+        copy_tendencies: bool = False,
+        copy_shooting_anim: bool = False,
+        copy_moves_anim: bool = False,
+        copy_dunks_anim: bool = False,
+        copy_hotzones: bool = False,
+    ) -> None:
+        """Selectively copy verified bit-ranges from src_pid onto dst_pid."""
+        if src_pid == dst_pid or not (0 <= src_pid < NUM_PLAYERS) or not (0 <= dst_pid < NUM_PLAYERS):
+            return
+        scur = self._player_base(src_pid)
+        dcur = self._player_base(dst_pid)
+
+        if copy_hotzones:
+            # Hot zones: +128B..+143B (16 bytes)
+            self.bb.copy_bits(scur + 128 * 8, dcur + 128 * 8, 16 * 8)
+        if copy_shooting_anim:
+            # Signature shot forms (+154B..+163B+2b = 74 bits) + Jumpshot/Release/Base/FT (+188B..+191B+4b = 28 bits)
+            self.bb.copy_bits(scur + 154 * 8, dcur + 154 * 8, 74)
+            self.bb.copy_bits(scur + 188 * 8, dcur + 188 * 8, 28)
+        if copy_dunks_anim:
+            # 15 Dunk Packages: +172B+1b .. +187B+1b (120 bits)
+            self.bb.copy_bits(scur + 172 * 8 + 1, dcur + 172 * 8 + 1, 15 * 8)
+        if copy_moves_anim:
+            # Signature Dribble / Layup / Post / Iso animations: +192B..+205B (14 bytes)
+            self.bb.copy_bits(scur + 192 * 8, dcur + 192 * 8, 14 * 8)
+        if copy_ratings:
+            # All 42 skill ratings: +323B+4b .. +364B+4b (42 bytes)
+            self.bb.copy_bits(scur + 323 * 8 + 4, dcur + 323 * 8 + 4, 42 * 8)
+        if copy_tendencies:
+            # All 58 tendencies: +365B+4b .. +422B+4b (58 bytes)
+            self.bb.copy_bits(scur + 365 * 8 + 4, dcur + 365 * 8 + 4, 58 * 8)
 
     def remove_player_from_all_teams(self, pid: int) -> None:
         for tid in range(NUM_TEAMS):
@@ -512,6 +882,15 @@ class RosterFile:
 
         return {"team_id": tid, "roster_size": len(slots), "replaced_pid": replaced_pid}
 
+    def release_player_to_free_agency(self, pid: int) -> None:
+        """Remove player from all teams and mark them cleanly as a Free Agent."""
+        self.remove_player_from_all_teams(pid)
+        pcur = self._player_base(pid)
+        self.bb.write_bits(pcur - 8 * 8, 16, 0)
+        self.bb.write_bits(pcur - 5 * 8, 8, 0)
+        self.bb.write_bits(pcur + 257 * 8 + 1, 16, 0)
+        self.bb.write_bits(pcur + 260 * 8 + 1, 8, 0)
+
     def upsert_custom_player(
         self,
         *,
@@ -530,12 +909,20 @@ class RosterFile:
         birth_month: int,
         birth_day: int,
         ratings: dict[str, int],
+        tendencies: dict[str, int] | None = None,
+        dunk_packages: list[int] | None = None,
+        anim_shooting_pid: int | None = None,
+        anim_moves_pid: int | None = None,
+        anim_dunks_pid: int | None = None,
+        copy_hotzones_pid: int | None = None,
         assignment_mode: str,  # 'nba_team' | 'custom_team' | 'free_agent'
         team_id: int | None = None,
         make_starter: bool = True,
         custom_team_city: str = "",
         custom_team_name: str = "",
         custom_team_abbr: str = "",
+        custom_team_color1: str = "",
+        custom_team_color2: str = "",
         target_pid: int | None = None,
         template_pid: int = 173,  # Kobe Bryant clean active template (animations, jumpshot, gear)
     ) -> dict[str, Any]:
@@ -566,6 +953,22 @@ class RosterFile:
 
         # Always guarantee SelfID matches this slot's pid
         self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
+
+        # Selective Animation & Hot Zone DNA copying (mix-and-match from any real NBA player!)
+        if anim_shooting_pid is not None and anim_shooting_pid >= 0:
+            self.copy_player_dna(anim_shooting_pid, pid, copy_shooting_anim=True)
+        if anim_moves_pid is not None and anim_moves_pid >= 0:
+            self.copy_player_dna(anim_moves_pid, pid, copy_moves_anim=True)
+        if anim_dunks_pid is not None and anim_dunks_pid >= 0:
+            self.copy_player_dna(anim_dunks_pid, pid, copy_dunks_anim=True)
+        if copy_hotzones_pid is not None and copy_hotzones_pid >= 0:
+            self.copy_player_dna(copy_hotzones_pid, pid, copy_hotzones=True)
+
+        # Optional direct 15-slot Dunk Package ID overrides
+        if dunk_packages is not None:
+            for idx in range(min(15, len(dunk_packages))):
+                dval = max(0, min(63, int(dunk_packages[idx])))
+                self.bb.write_bits(cur + 172 * 8 + 1 + idx * 8, 8, dval)
 
         # Write UTF-16LE First & Last Name into this slot's 16-char buffers
         self.write_utf16_in_place(fn_co, first_name or "Player", max_chars=16)
@@ -602,18 +1005,24 @@ class RosterFile:
                 encoded = (val - 25) * 3
                 self.bb.write_bits(cur + (323 + idx) * 8 + 4, 8, encoded)
 
+        # All 58 player tendencies (+365B+4b .. +422B+4b)
+        if tendencies:
+            for key, idx in TENDENCY_KEY_TO_IDX.items():
+                if key in tendencies:
+                    val = max(0, min(99, int(tendencies[key])))
+                    self.bb.write_bits(cur + (365 + idx) * 8 + 4, 8, val)
+
         # Team assignment
         team_info: dict[str, Any] = {"mode": assignment_mode}
         if assignment_mode == "free_agent" or team_id is None or team_id < 0:
-            self.remove_player_from_all_teams(pid)
-            self.bb.write_bits(cur - 8 * 8, 16, 0)
-            self.bb.write_bits(cur - 5 * 8, 8, 0)
-            self.bb.write_bits(cur + 257 * 8 + 1, 16, 0)
-            self.bb.write_bits(cur + 260 * 8 + 1, 8, 0)
+            self.release_player_to_free_agency(pid)
             team_info["label"] = "Free Agents"
         else:
-            if assignment_mode == "custom_team" and (custom_team_name.strip() or custom_team_city.strip()):
-                self.rename_team(team_id, custom_team_city, custom_team_name, custom_team_abbr)
+            if assignment_mode == "custom_team":
+                if custom_team_name.strip() or custom_team_city.strip() or custom_team_abbr.strip():
+                    self.rename_team(team_id, custom_team_city, custom_team_name, custom_team_abbr)
+                if custom_team_color1 or custom_team_color2:
+                    self.set_team_colors(team_id, custom_team_color1, custom_team_color2)
             res = self.add_player_to_team(pid, team_id, make_starter=make_starter, pos1=pos1)
             team_info.update(res)
             tcur = self._team_base(team_id)
