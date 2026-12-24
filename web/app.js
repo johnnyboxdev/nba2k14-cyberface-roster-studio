@@ -9,6 +9,7 @@ const state = {
   baseGhostImgObj: null,
   ratings: {},
   tendencies: {},
+  signatureSkills: [3, 6, 7, 21, 37],
   dunkPackages: [4, 12, 16, 13, 35, 25, 3, 23, 42, 36, 24, 34, 39, 47, 41],
   dunksEditedManually: false,
   selectedDnaPlayer: null,
@@ -81,10 +82,12 @@ async function init() {
 
   buildRatingsUI();
   buildTendenciesUI();
+  buildSigSkillsUI();
   buildDunkSlotsUI();
   buildStarAnimShortcutsUI();
   applyArchetype("all_around_star");
   applyTendencyPreset("all_around_star");
+  applySigSkillPreset("all_around_star");
   setupCanvasInteraction();
   setupEventListeners();
   drawAlignCanvas();
@@ -167,6 +170,116 @@ function buildTendenciesUI() {
     }
     container.appendChild(box);
   }
+}
+
+function getSigSkillMeta(id) {
+  return (state.config?.signature_skills || []).find((s) => s.id === id) || null;
+}
+
+function buildSigSkillsUI() {
+  const container = $("sigSkillsContainer");
+  if (!container) return;
+  container.innerHTML = "";
+  const groups = {};
+  for (const sk of state.config.signature_skills || []) {
+    if (!groups[sk.group]) groups[sk.group] = [];
+    groups[sk.group].push(sk);
+  }
+  const order = ["Scoring", "Playmaking", "Defense", "Physical & Mental"];
+  for (const grp of order) {
+    const items = groups[grp];
+    if (!items) continue;
+    const box = document.createElement("div");
+    box.className = "rating-group";
+    box.innerHTML = `<div class="rating-group-title">${grp}</div><div class="sig-skills-grid"></div>`;
+    const grid = box.querySelector(".sig-skills-grid");
+    for (const sk of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sig-skill-card";
+      btn.dataset.sigId = String(sk.id);
+      btn.innerHTML = `
+        <div class="sig-skill-top">
+          <strong>${sk.name}</strong>
+          <span class="badge" data-sig-badge="${sk.id}">Add</span>
+        </div>
+        <div class="sig-skill-desc">${sk.desc}</div>
+      `;
+      btn.addEventListener("click", () => toggleSigSkill(sk.id));
+      grid.appendChild(btn);
+    }
+    container.appendChild(box);
+  }
+  renderSigSkillsUI();
+}
+
+function renderSigSkillsUI() {
+  const equipped = (state.signatureSkills || []).filter((id) => id > 0).slice(0, 5);
+  state.signatureSkills = equipped;
+
+  const cntEl = $("sigSkillsCountTab");
+  if (cntEl) cntEl.textContent = String(equipped.length);
+
+  const bar = $("sigSkillSlotsBar");
+  if (bar) {
+    let html = "";
+    for (let i = 0; i < 5; i++) {
+      const sid = equipped[i] || 0;
+      const meta = sid ? getSigSkillMeta(sid) : null;
+      if (meta) {
+        html += `
+          <div class="sig-slot-pill filled" data-remove-sig="${meta.id}" title="Click to remove ${meta.name}">
+            <div class="sig-slot-head"><span>Slot ${i + 1}</span><span>✕</span></div>
+            <div class="sig-slot-name">🏅 ${meta.name}</div>
+          </div>
+        `;
+      } else {
+        html += `
+          <div class="sig-slot-pill">
+            <div class="sig-slot-head"><span>Slot ${i + 1}</span><span>Empty</span></div>
+            <div class="sig-slot-name" style="opacity:0.45;">— None —</div>
+          </div>
+        `;
+      }
+    }
+    bar.innerHTML = html;
+    bar.querySelectorAll("[data-remove-sig]").forEach((el) => {
+      el.addEventListener("click", () => toggleSigSkill(parseInt(el.dataset.removeSig, 10)));
+    });
+  }
+
+  document.querySelectorAll(".sig-skill-card[data-sig-id]").forEach((card) => {
+    const id = parseInt(card.dataset.sigId, 10);
+    const idx = equipped.indexOf(id);
+    const isEq = idx !== -1;
+    card.classList.toggle("equipped", isEq);
+    const b = card.querySelector(`[data-sig-badge="${id}"]`);
+    if (b) b.textContent = isEq ? `Slot ${idx + 1} ✓` : "+ Equip";
+  });
+
+  refreshImportSummary();
+}
+
+function toggleSigSkill(id) {
+  const idx = state.signatureSkills.indexOf(id);
+  if (idx !== -1) {
+    state.signatureSkills.splice(idx, 1);
+    renderSigSkillsUI();
+    return;
+  }
+  if (state.signatureSkills.length >= 5) {
+    showToast("All 5 Signature Skill slots are full! Click an equipped badge to swap it out.");
+    return;
+  }
+  state.signatureSkills.push(id);
+  renderSigSkillsUI();
+}
+
+function applySigSkillPreset(presetName) {
+  const preset = state.config?.signature_skill_presets?.[presetName];
+  if (!preset) return;
+  state.signatureSkills = preset.slice(0, 5);
+  renderSigSkillsUI();
 }
 
 function buildDunkSlotsUI() {
@@ -386,6 +499,11 @@ async function copySelectedPlayerDna() {
       state.animHotZones = { pid: pl.pid, label: tag };
       copiedParts.push("Hot Zones");
     }
+    if ($("copySigSkillsCheck")?.checked && Array.isArray(dna.signature_skills)) {
+      state.signatureSkills = dna.signature_skills.filter((id) => id > 0).slice(0, 5);
+      renderSigSkillsUI();
+      copiedParts.push(`Badges (${state.signatureSkills.length})`);
+    }
     $("dnaSourceBadge").textContent = `Copied: ${pl.name}`;
     updateAnimLabels();
     showToast(`Copied ${copiedParts.join(", ")} from ${pl.name}!`);
@@ -444,9 +562,13 @@ async function loadExistingCustomPlayer() {
       state.dunksEditedManually = false;
       renderDunkSlots();
     }
+    if (Array.isArray(p.signature_skills)) {
+      state.signatureSkills = p.signature_skills.filter((id) => id > 0).slice(0, 5);
+      renderSigSkillsUI();
+    }
     updateEstOvr();
     refreshImportSummary();
-    showToast(`Loaded ${p.first_name} ${p.last_name}'s full ratings, tendencies & bio!`);
+    showToast(`Loaded ${p.first_name} ${p.last_name}'s full ratings, tendencies, badges & bio!`);
   } catch (err) {
     showToast("Load player failed: " + err.message);
   }
@@ -1405,10 +1527,15 @@ function refreshImportSummary() {
   const baseOpt = $("baseIffSelect").selectedOptions[0];
   const baseName = baseOpt ? baseOpt.textContent : "Not selected";
   const animSummary = `Shot: ${state.animShooting.label.split(" (")[0]} | Moves: ${state.animMoves.label.split(" (")[0]} | Dunks: ${state.animDunks.label.split(" (")[0]}`;
+  const sigNames = (state.signatureSkills || [])
+    .map((id) => getSigSkillMeta(id)?.name)
+    .filter(Boolean);
+  const sigSummary = sigNames.length ? sigNames.join(", ") : "None";
 
   const rows = [
     ["Player", `${name} (#${$("jerseyInput").value}, ${pos1}, ${hFt}'${hIn}", ${w} lbs)`],
     ["Estimated OVR", `${$("estOvr").textContent} (42 ratings + 58 tendencies)`],
+    [`Badges (${sigNames.length}/5)`, sigSummary],
     ["Signature Animations", animSummary],
     ["Photos Loaded", state.frontPhotoDataUrl ? `Front: ✓ Ready | Side: ${state.sidePhotoDataUrl ? "✓ Ready" : "Optional"}` : (updatingExisting ? "Keeping existing cyberface (photo optional on update)" : "✗ Upload Front Photo in Step 1")],
     ["Base 3D Headshape", baseName],
@@ -1460,6 +1587,7 @@ async function runImport() {
         target_pid: $("targetPidSelect").value || null,
         ratings: state.ratings,
         tendencies: state.tendencies,
+        signature_skills: state.signatureSkills,
         dunk_packages: state.dunksEditedManually ? state.dunkPackages : null,
         anim_shooting_pid: state.animShooting.pid,
         anim_moves_pid: state.animMoves.pid,
@@ -1487,7 +1615,7 @@ async function runImport() {
     resBox.className = "result-box result-ok";
     resBox.innerHTML = `
       <strong>✅ Imported into NBA 2K14 Successfully!</strong><br/>
-      ${data.iff_path ? `• Cyberface created: <code>${data.iff_path}</code><br/>` : "• Cyberface preserved (updated ratings, tendencies &amp; animations only)<br/>"}
+      ${data.iff_path ? `• Cyberface created: <code>${data.iff_path}</code><br/>` : "• Cyberface preserved (updated ratings, tendencies, badges &amp; animations only)<br/>"}
       • Roster updated: <code>${data.roster.saved_path}</code> (CRC32: <code>${data.roster.crc32}</code>)<br/>
       • Safety backup: <code>${data.roster.backup_path || "N/A"}</code><br/>
       • Player: <strong>${data.player.name}</strong> (PID ${data.player.pid}, CF #${data.player.cf_id}) → <strong>${data.player.team.label}</strong><br/><br/>
@@ -1559,7 +1687,7 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("skinToneBadge")) $("skinToneBadge").textContent = "Auto Skin Tone: —";
   drawAlignCanvas();
 
-  // 2. Reset Tab 2 bio, DNA search, ratings, tendencies & animations
+  // 2. Reset Tab 2 bio, DNA search, ratings, tendencies, badges & animations
   $("firstNameInput").value = "";
   $("lastNameInput").value = "";
   $("jerseyInput").value = "1";
@@ -1585,6 +1713,7 @@ function resetPlayerForm(goToFaceTab = true) {
   renderDunkSlots();
   applyArchetype("all_around_star");
   applyTendencyPreset("all_around_star");
+  applySigSkillPreset("all_around_star");
   updateAnimLabels();
 
   // 3. Reset Tab 4 one-time fields while keeping your selected team & next CF ID
@@ -1730,6 +1859,19 @@ function setupEventListeners() {
       showToast(`Applied ${btn.textContent} tendency preset`);
     });
   });
+  document.querySelectorAll(".btn-chip[data-sig-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applySigSkillPreset(btn.dataset.sigPreset);
+      showToast(`Equipped ${btn.textContent} Signature Skills!`);
+    });
+  });
+  if ($("clearSigSkillsBtn")) {
+    $("clearSigSkillsBtn").addEventListener("click", () => {
+      state.signatureSkills = [];
+      renderSigSkillsUI();
+      showToast("Cleared all 5 Signature Skill slots");
+    });
+  }
 
   // Player DNA Search & Copy
   $("dnaSearchInput").addEventListener("input", (e) => {

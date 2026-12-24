@@ -295,6 +295,74 @@ TENDENCY_PRESETS: dict[str, dict[str, int]] = {
     },
 }
 
+# Exact verified NBA 2K14 5 Signature Skill slots (6 bits each, relative to PortraitID).
+# Note: The 14 bits between Slot 2 (+304B+7b) and Slot 3 (+306B+4b) store career awards and must not be touched.
+SIGNATURE_SKILL_OFFSETS: tuple[int, ...] = (
+    303 * 8 + 3,  # Slot 1
+    304 * 8 + 1,  # Slot 2
+    306 * 8 + 5,  # Slot 3
+    307 * 8 + 3,  # Slot 4
+    308 * 8 + 1,  # Slot 5
+)
+
+# All 38 NBA 2K14 Signature Skills verified directly against retail Roster1.ROS
+SIGNATURE_SKILLS: list[dict[str, Any]] = [
+    # Scoring & Finishing
+    {"id": 1, "name": "Posterizer", "group": "Scoring", "desc": "Triggers contact dunks & boosts dunking over defenders"},
+    {"id": 2, "name": "Highlight Film", "group": "Scoring", "desc": "Flashy signature dunks & momentum boost on slams"},
+    {"id": 3, "name": "Finisher", "group": "Scoring", "desc": "Reduces contact penalty on contested layups & dunks"},
+    {"id": 4, "name": "Acrobat", "group": "Scoring", "desc": "Boosts euro-steps, hop-steps, reverse & change-shot layups"},
+    {"id": 5, "name": "Catch and Shoot", "group": "Scoring", "desc": "Shooting boost right off the catch"},
+    {"id": 6, "name": "Shot Creator", "group": "Scoring", "desc": "Reduces penalty on pull-ups, stepbacks & off-dribble jumpers"},
+    {"id": 7, "name": "Deadeye", "group": "Scoring", "desc": "Reduces defensive closeout penalty on contested jumpers"},
+    {"id": 8, "name": "Corner Specialist", "group": "Scoring", "desc": "Boosts 3PT shooting from both corners"},
+    {"id": 9, "name": "Screen Outlet", "group": "Scoring", "desc": "Shooting boost right after setting a screen (pick & pop/roll)"},
+    {"id": 10, "name": "Post Proficiency", "group": "Scoring", "desc": "Boosts post hooks, fades, dropsteps & up-and-unders"},
+    {"id": 20, "name": "Hustle Points", "group": "Scoring", "desc": "Boosts putbacks & shots right after offensive rebounds"},
+    {"id": 40, "name": "LeBron Coast to Coast", "group": "Scoring", "desc": "Elite fastbreak speed + contact finishing (LeBron signature)"},
+    # Playmaking
+    {"id": 11, "name": "Ankle Breaker", "group": "Playmaking", "desc": "Higher chance to stumble defenders on dribble moves"},
+    {"id": 12, "name": "Pick & Roll Maestro", "group": "Playmaking", "desc": "Shooting & passing boost coming off a screen"},
+    {"id": 13, "name": "One-Man Fastbreak", "group": "Playmaking", "desc": "Speed & ball-handling boost pushing the ball in transition"},
+    {"id": 14, "name": "Post Playmaker", "group": "Playmaking", "desc": "Boosts teammates' shots on passes out of the post"},
+    {"id": 15, "name": "Dimer", "group": "Playmaking", "desc": "Boosts teammates' shot % off your passes"},
+    {"id": 16, "name": "Break Starter", "group": "Playmaking", "desc": "Accurate long outlet passes after grabbing a rebound"},
+    {"id": 17, "name": "Alley-Ooper", "group": "Playmaking", "desc": "Higher accuracy throwing alley-oop lobs"},
+    {"id": 18, "name": "Flashy Pass", "group": "Playmaking", "desc": "Greatly reduces turnover risk on flashy passes"},
+    {"id": 29, "name": "Floor General", "group": "Playmaking", "desc": "Boosts all teammates' offensive awareness while on court"},
+    # Defense
+    {"id": 21, "name": "Lockdown Defender", "group": "Defense", "desc": "Cancels out opponent's offensive Signature Skills"},
+    {"id": 22, "name": "Charge Card", "group": "Defense", "desc": "Higher chance to draw offensive charging fouls"},
+    {"id": 23, "name": "Interceptor", "group": "Defense", "desc": "Better steals & deflections in passing lanes"},
+    {"id": 24, "name": "Pick Pocket", "group": "Defense", "desc": "Higher success stripping ball handlers cleanly"},
+    {"id": 25, "name": "Active Hands", "group": "Defense", "desc": "Strips the ball when opponents gather to shoot or drive"},
+    {"id": 26, "name": "Pick Dodger", "group": "Defense", "desc": "Slips cleanly around screens & counters Brick Wall"},
+    {"id": 27, "name": "Eraser", "group": "Defense", "desc": "Boosts rim protection & lowers opponent's shot % after blocks"},
+    {"id": 28, "name": "Chasedown Artist", "group": "Defense", "desc": "Speed & block boost chasing down fastbreak layups"},
+    {"id": 30, "name": "Defensive Anchor", "group": "Defense", "desc": "Boosts all teammates' defensive awareness while on court"},
+    # Physical & Intangibles
+    {"id": 19, "name": "Brick Wall", "group": "Physical & Mental", "desc": "Sets bone-crushing screens that knock defenders down"},
+    {"id": 31, "name": "Bruiser", "group": "Physical & Mental", "desc": "Drains opponent's energy/stamina on every physical bump"},
+    {"id": 32, "name": "Scrapper", "group": "Physical & Mental", "desc": "Wins loose balls, boxouts & hustle plays"},
+    {"id": 33, "name": "Tenacious Rebounder", "group": "Physical & Mental", "desc": "Dominates boxout battles & pokes rebounds loose"},
+    {"id": 34, "name": "Anti-Freeze", "group": "Physical & Mental", "desc": "Prevents going cold after consecutive missed shots"},
+    {"id": 35, "name": "Microwave", "group": "Physical & Mental", "desc": "Heats up hot streak in half the made shots"},
+    {"id": 36, "name": "Heat Retention", "group": "Physical & Mental", "desc": "Stays on fire twice as long once hot"},
+    {"id": 37, "name": "Closer", "group": "Physical & Mental", "desc": "Clutch rating boost in the final minutes & OT"},
+]
+
+SIGNATURE_SKILL_BY_ID: dict[int, dict[str, Any]] = {s["id"]: s for s in SIGNATURE_SKILLS}
+
+SIGNATURE_SKILL_PRESETS: dict[str, list[int]] = {
+    "all_around_star": [3, 6, 7, 21, 37],
+    "sharpshooter": [5, 7, 8, 35, 36],
+    "athletic_slasher": [1, 2, 3, 4, 13],
+    "playmaker_pg": [11, 12, 15, 18, 29],
+    "dominant_big": [1, 10, 19, 27, 33],
+    "physical_bruiser": [31, 19, 32, 22, 21],
+    "lebron_demigod": [40, 1, 7, 21, 37],
+}
+
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int] | None:
     s = hex_color.strip().lstrip("#")
@@ -490,15 +558,38 @@ class RosterFile:
         cur = self._player_base(pid)
         return [self.bb.read_bits(cur + 172 * 8 + 1 + i * 8, 8) for i in range(15)]
 
+    def read_player_sig_skills(self, pid: int) -> list[int]:
+        """Read the 5 NBA 2K14 Signature Skill (Badge) slots (6 bits each at verified offsets)."""
+        cur = self._player_base(pid)
+        return [self.bb.read_bits(cur + off, 6) for off in SIGNATURE_SKILL_OFFSETS]
+
+    def write_player_sig_skills(self, pid: int, skills: list[int]) -> list[int]:
+        """Write up to 5 distinct NBA 2K14 Signature Skill IDs (0=None) without touching career-award bits."""
+        cur = self._player_base(pid)
+        cleaned: list[int] = []
+        for s in skills:
+            v = int(s)
+            if v in SIGNATURE_SKILL_BY_ID and v not in cleaned:
+                cleaned.append(v)
+            if len(cleaned) == 5:
+                break
+        while len(cleaned) < 5:
+            cleaned.append(0)
+        for off, val in zip(SIGNATURE_SKILL_OFFSETS, cleaned):
+            self.bb.write_bits(cur + off, 6, val)
+        return cleaned
+
     def read_player_dna(self, pid: int) -> dict[str, Any]:
-        """Read full Player DNA: bio, 42 ratings, 58 tendencies, 15 dunk packages, and shot signature."""
+        """Read full Player DNA: bio, 42 ratings, 58 tendencies, 15 dunk packages, 5 signature skills, and shot signature."""
         p = self.read_player(pid)
         cur = self._player_base(pid)
         tendencies = self.read_player_tendencies(pid)
         dunks = self.read_player_dunks(pid)
+        sig_skills = self.read_player_sig_skills(pid)
         shot_sig = [self.bb.read_bits(cur + 188 * 8 + i * 7, 7) for i in range(4)]
         p["tendencies"] = tendencies
         p["dunk_packages"] = dunks
+        p["signature_skills"] = sig_skills
         p["shot_signature"] = shot_sig
         p["active_dunks_count"] = sum(1 for d in dunks if d > 0)
         return p
@@ -780,6 +871,7 @@ class RosterFile:
         copy_moves_anim: bool = False,
         copy_dunks_anim: bool = False,
         copy_hotzones: bool = False,
+        copy_sig_skills: bool = False,
     ) -> None:
         """Selectively copy verified bit-ranges from src_pid onto dst_pid."""
         if src_pid == dst_pid or not (0 <= src_pid < NUM_PLAYERS) or not (0 <= dst_pid < NUM_PLAYERS):
@@ -800,6 +892,9 @@ class RosterFile:
         if copy_moves_anim:
             # Signature Dribble / Layup / Post / Iso animations: +192B..+205B (14 bytes)
             self.bb.copy_bits(scur + 192 * 8, dcur + 192 * 8, 14 * 8)
+        if copy_sig_skills:
+            # 5 Signature Skills (6-bit each at verified offsets, skipping 14-bit career awards)
+            self.write_player_sig_skills(dst_pid, self.read_player_sig_skills(src_pid))
         if copy_ratings:
             # All 42 skill ratings: +323B+4b .. +364B+4b (42 bytes)
             self.bb.copy_bits(scur + 323 * 8 + 4, dcur + 323 * 8 + 4, 42 * 8)
@@ -1049,6 +1144,7 @@ class RosterFile:
         ratings: dict[str, int],
         tendencies: dict[str, int] | None = None,
         dunk_packages: list[int] | None = None,
+        signature_skills: list[int] | None = None,
         anim_shooting_pid: int | None = None,
         anim_moves_pid: int | None = None,
         anim_dunks_pid: int | None = None,
@@ -1111,6 +1207,10 @@ class RosterFile:
             for idx in range(min(15, len(dunk_packages))):
                 dval = max(0, min(63, int(dunk_packages[idx])))
                 self.bb.write_bits(cur + 172 * 8 + 1 + idx * 8, 8, dval)
+
+        # Optional 5 Signature Skills (Badges) overrides
+        if signature_skills is not None:
+            self.write_player_sig_skills(pid, signature_skills)
 
         # Write UTF-16LE First & Last Name into this slot's 16-char buffers
         self.write_utf16_in_place(fn_co, first_name or "Player", max_chars=16)

@@ -229,6 +229,7 @@
             <label class="checkbox-label"><input type="checkbox" id="copyMovesAnimCheck" checked /><span>Dribble &amp; Moves</span></label>
             <label class="checkbox-label"><input type="checkbox" id="copyDunksAnimCheck" checked /><span>Dunk Packages</span></label>
             <label class="checkbox-label"><input type="checkbox" id="copyHotZonesCheck" checked /><span>Hot Zones</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copySigSkillsCheck" checked /><span>Badges / Sig Skills (5)</span></label>
           </div>
           <div>
             <button id="copyDnaBtn" class="btn btn-accent" disabled>Copy Selected DNA</button>
@@ -363,6 +364,7 @@
             <div class="subtab-bar">
               <button class="subtab-btn active" data-subtab="ratings">Attributes (42)</button>
               <button class="subtab-btn" data-subtab="tendencies">Tendencies (58)</button>
+              <button class="subtab-btn" data-subtab="badges">🏅 Badges (<span id="sigSkillsCountTab">5</span>/5)</button>
               <button class="subtab-btn" data-subtab="animations">Animations &amp; Dunks</button>
             </div>
             <div class="ovr-chip">Est. OVR <strong id="estOvr">88</strong></div>
@@ -395,7 +397,27 @@
             <div id="tendenciesContainer" class="ratings-container"></div>
           </div>
 
-          <!-- SUBTAB 2C: SIGNATURE ANIMATIONS & DUNKS -->
+          <!-- SUBTAB 2C: SIGNATURE SKILLS (BADGES) -->
+          <div class="subtab-panel" id="subtab-badges">
+            <p class="hint" style="margin-top:10px;">NBA 2K14 lets every player equip up to <strong>5 Signature Skills (Badges)</strong>. Click any badge below to toggle it on/off, click an equipped slot to remove it, or use a quick loadout!</p>
+
+            <div class="preset-bar">
+              <span>Badge Loadouts:</span>
+              <button class="btn-chip" data-sig-preset="all_around_star">All-Around Star</button>
+              <button class="btn-chip" data-sig-preset="sharpshooter">Sharpshooter</button>
+              <button class="btn-chip" data-sig-preset="athletic_slasher">Slasher</button>
+              <button class="btn-chip" data-sig-preset="playmaker_pg">Playmaker</button>
+              <button class="btn-chip" data-sig-preset="dominant_big">Dominant Big</button>
+              <button class="btn-chip" data-sig-preset="physical_bruiser">Physical Bruiser</button>
+              <button class="btn-chip btn-chip-gold" data-sig-preset="lebron_demigod">LeBron Demigod</button>
+              <button class="btn-chip" id="clearSigSkillsBtn">Clear All</button>
+            </div>
+
+            <div id="sigSkillSlotsBar" class="sig-slots-bar"></div>
+            <div id="sigSkillsContainer" class="ratings-container"></div>
+          </div>
+
+          <!-- SUBTAB 2D: SIGNATURE ANIMATIONS & DUNKS -->
           <div class="subtab-panel" id="subtab-animations">
             <p class="hint" style="margin-top:10px;">Mix and match real NBA 2K14 signature animations from different legends (e.g., <strong>Curry's Jumpshot</strong> + <strong>Kyrie's Dribble Moves</strong> + <strong>Vince Carter's 15 Dunk Packages</strong>)!</p>
 

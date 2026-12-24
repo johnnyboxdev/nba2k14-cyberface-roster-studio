@@ -31,6 +31,8 @@ from core.ros_engine import (
     ARCHETYPE_PRESETS,
     POSITIONS,
     RATING_FIELDS,
+    SIGNATURE_SKILL_PRESETS,
+    SIGNATURE_SKILLS,
     TENDENCY_FIELDS,
     TENDENCY_PRESETS,
     RosterFile,
@@ -259,6 +261,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 ],
                 "archetypes": ARCHETYPE_PRESETS,
                 "tendency_presets": TENDENCY_PRESETS,
+                "signature_skills": SIGNATURE_SKILLS,
+                "signature_skill_presets": SIGNATURE_SKILL_PRESETS,
                 "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
@@ -388,6 +392,8 @@ class StudioHandler(BaseHTTPRequestHandler):
 
                 dunk_pkgs_raw = player_cfg.get("dunk_packages")
                 dunk_pkgs = [int(x) for x in dunk_pkgs_raw] if isinstance(dunk_pkgs_raw, list) and len(dunk_pkgs_raw) > 0 else None
+                sig_skills_raw = player_cfg.get("signature_skills")
+                sig_skills = [int(x) for x in sig_skills_raw] if isinstance(sig_skills_raw, list) else None
 
                 upsert_res = rf.upsert_custom_player(
                     first_name=str(player_cfg.get("first_name", "My")),
@@ -407,6 +413,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     ratings=player_cfg.get("ratings", ARCHETYPE_PRESETS["all_around_star"]),
                     tendencies=player_cfg.get("tendencies"),
                     dunk_packages=dunk_pkgs,
+                    signature_skills=sig_skills,
                     anim_shooting_pid=_opt_pid(player_cfg.get("anim_shooting_pid")),
                     anim_moves_pid=_opt_pid(player_cfg.get("anim_moves_pid")),
                     anim_dunks_pid=_opt_pid(player_cfg.get("anim_dunks_pid")),
