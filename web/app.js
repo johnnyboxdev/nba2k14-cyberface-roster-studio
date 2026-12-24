@@ -1337,6 +1337,14 @@ async function importTeamArtToGame() {
 // FACE STUDIO CANVAS & PREVIEW
 // =========================================================================
 
+function syncFaceToggleStates() {
+  const fullUv = $("fullUvModeCheck") ? $("fullUvModeCheck").checked : false;
+  const stretchEl = $("autoStretchUvCheck");
+  const stretchLbl = $("autoStretchLabel");
+  if (stretchEl) stretchEl.disabled = fullUv;
+  if (stretchLbl) stretchLbl.style.opacity = fullUv ? "0.48" : "1";
+}
+
 function getFaceParams() {
   return {
     front_scale_x: parseFloat($("frontScaleX").value),
@@ -1352,6 +1360,8 @@ function getFaceParams() {
     side_offset_x: parseFloat($("sideOffX").value),
     side_offset_y: parseFloat($("sideOffY").value),
     side_facing_right: $("sideFacingRight").checked,
+    auto_stretch_uv: $("autoStretchUvCheck") ? $("autoStretchUvCheck").checked : true,
+    seamless_fix: $("seamlessFixCheck") ? $("seamlessFixCheck").checked : true,
     full_uv_mode: $("fullUvModeCheck").checked,
     bald_mode: $("baldModeCheck").checked,
     remove_tattoos: $("removeTattoosCheck").checked,
@@ -1705,6 +1715,9 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("sideDropInner")) $("sideDropInner").style.display = "";
   if ($("sideControlsBox")) $("sideControlsBox").style.display = "none";
   if ($("fullUvModeCheck")) $("fullUvModeCheck").checked = false;
+  if ($("autoStretchUvCheck")) $("autoStretchUvCheck").checked = true;
+  if ($("seamlessFixCheck")) $("seamlessFixCheck").checked = true;
+  syncFaceToggleStates();
 
   // Reset alignment & tone sliders
   const sliderDefaults = [
@@ -1842,11 +1855,15 @@ function setupEventListeners() {
     if (state.frontPhotoDataUrl) generatePreview();
   });
 
-  for (const id of ["fullUvModeCheck", "baldModeCheck", "removeTattoosCheck"]) {
-    $(id).addEventListener("change", () => {
+  for (const id of ["autoStretchUvCheck", "seamlessFixCheck", "fullUvModeCheck", "baldModeCheck", "removeTattoosCheck"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener("change", () => {
+      syncFaceToggleStates();
       if (state.frontPhotoDataUrl) generatePreview();
     });
   }
+  syncFaceToggleStates();
 
   $("frontPhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "front"));
   $("sidePhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "side"));

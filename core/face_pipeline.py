@@ -117,7 +117,8 @@ def _build_bald_head_base(
 ) -> Image.Image:
     """
     Create a clean, smoothly shaded bald scalp + head + neck UV canvas matching skin_rgb,
-    preserving subtle 3D ambient shading from the base AO map so the head never looks flat.
+    preserving subtle 3D ambient shading from the base AO map with a uniform lower-neck tone
+    so the neck-to-body seam stays completely invisible in-game.
     """
     r0 = max(18, min(245, skin_rgb[0] * brightness + warmth * 14))
     g0 = max(15, min(240, skin_rgb[1] * brightness + warmth * 4))
@@ -125,35 +126,307 @@ def _build_bald_head_base(
 
     canvas = Image.new("RGB", (UV_SIZE, UV_SIZE), (int(r0), int(g0), int(b0)))
 
-    # Add subtle natural vertical & crown shading (slightly warmer/brighter crown, softer shadow under chin/neck)
-    shade = Image.new("L", (UV_SIZE, UV_SIZE), 235)
+    # Gentle natural dome shading without darkening the lower neck seam (keeps y=400..511 matched to body_arms)
+    shade = Image.new("L", (UV_SIZE, UV_SIZE), 240)
     spx = shade.load()
     for y in range(UV_SIZE):
-        # Slightly brighter on forehead/scalp dome, darker at very bottom neck seam
-        if y < 120:
-            v = 232 + int(10 * (y / 120.0))
-        elif y < 340:
-            v = 242
+        if y < 110:
+            v = 236 + int(8 * (y / 110.0))
+        elif y < 355:
+            v = 244
         else:
-            t = (y - 340) / 172.0
-            v = int(242 - 36 * t)
+            # Gentle transition to uniform neck tone (232) matching body_arms
+            t = min(1.0, (y - 355) / 80.0)
+            v = int(244 - 12 * t)
         for x in range(UV_SIZE):
-            # Subtle lateral wrap shading toward back of skull (x near 0 or 512)
-            dx = abs(x - 256) / 256.0
-            val = max(160, min(255, v - int(18 * (dx * dx))))
-            spx[x, y] = val
+            # Symmetric lateral shading (identical at x=0 and x=511 so back of head has zero seam!)
+            dx = abs(x - 255.5) / 255.5
+            # Keep neck band (y >= 410) laterally uniform so neck wraps cleanly onto torso
+            lat_weight = 1.0 if y < 370 else max(0.0, 1.0 - (y - 370) / 55.0)
+            val = max(195, min(255, v - int(10 * (dx * dx) * lat_weight)))
+            # Tiny deterministic pore micro-grain (+/- 2) so bald scalp looks like real skin
+            grain = (((x * 37 + y * 91) ^ (x * y)) & 3) - 1
+            spx[x, y] = max(180, min(255, val + grain))
 
     if base_ao is not None:
         ao_l = base_ao.convert("L").resize((UV_SIZE, UV_SIZE), Image.Resampling.BILINEAR)
-        # Gentle 32% AO influence so nose/ear/chin crevices have realistic depth without base-player artifacts
-        ao_soft = Image.blend(Image.new("L", (UV_SIZE, UV_SIZE), 245), ao_l, 0.32)
+        # Apply gentle AO only on facial features & ears (fade AO out on lower neck/back seam)
+        ao_mask = Image.new("L", (UV_SIZE, UV_SIZE), 0)
+        ImageDraw.Draw(ao_mask).ellipse((70, 95, 442, 395), fill=255)
+        ao_mask = ao_mask.filter(ImageFilter.GaussianBlur(radius=28))
+        ao_neutral = Image.new("L", (UV_SIZE, UV_SIZE), 244)
+        ao_blended = Image.composite(ao_l, ao_neutral, ao_mask)
+        ao_soft = Image.blend(ao_neutral, ao_blended, 0.28)
         shade = ImageChops.multiply(shade, ao_soft)
 
     shade_rgb = Image.merge("RGB", (shade, shade, shade))
     shaded = ImageChops.multiply(canvas, shade_rgb)
-    # Normalize slight darkening from multiply(242/255)
-    shaded = ImageEnhance.Brightness(shaded).enhance(1.07)
+    shaded = ImageEnhance.Brightness(shaded).enhance(1.05)
     return shaded.convert("RGBA")
+
+
+def _cylindrical_stretch_front_uv(
+    front_uv: Image.Image,
+    skin_rgb: tuple[float, float, float],
+    stretch_strength: float = 0.85,
+) -> Image.Image:
+    """
+    Cylindrically unwrap & stretch a single front-facing portrait across the full 512x512 NBA 2K14 head UV!
+    - Preserves the central face (x = 186..326: eyes, nose, mouth) 1:1 with zero landmark distortion.
+    - Detects each row's real left/right cheek & jaw skin boundary, trims the 6px anti-aliased background
+      fringe so bedroom walls/backgrounds never halo onto the temples, and smoothly stretches pure real
+      cheek/jaw skin outward across the sides and temples (x = 48..186 and x = 326..464).
+    """
+    if stretch_strength <= 0.01:
+        return front_uv
+
+    src = front_uv.convert("RGBA")
+    spx = src.load()
+    sr, sg, sb = skin_rgb
+    core_l = 186
+    core_r = 326
+
+    # 1. Detect per-row real skin boundary (scanning outward from center x=256)
+    raw_left = [160.0] * UV_SIZE
+    raw_right = [352.0] * UV_SIZE
+    for y in range(UV_SIZE):
+        # Protect eyes/brows/nose/mouth center band without protecting walls beside a slim jaw/neck
+        if y < 260:
+            inner_l, inner_r = 192, 320
+        elif y < 312:
+            # Smoothly taper from eye width down to mouth/chin width
+            t = (y - 260) / 52.0
+            inner_l = int(round(192 + 34 * t))
+            inner_r = int(round(320 - 34 * t))
+        else:
+            inner_l, inner_r = 232, 280
+
+        # Scan left from x=256
+        bad = 0
+        lx = inner_l
+        for x in range(256, 70, -1):
+            r, g, b, a = spx[x, y]
+            if x >= inner_l and 140 <= y <= 308:
+                lx = x
+                bad = 0
+                continue
+            dist = math.sqrt((r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2)
+            thresh = 92.0 if (260 <= y <= 345) else 76.0
+            if a >= 128 and dist <= thresh:
+                lx = x
+                bad = 0
+            else:
+                bad += 1
+                if bad >= 3:
+                    break
+        raw_left[y] = float(max(95, min(240, lx)))
+
+        # Scan right from x=256
+        bad = 0
+        rx = inner_r
+        for x in range(256, 442):
+            r, g, b, a = spx[x, y]
+            if x <= inner_r and 140 <= y <= 308:
+                rx = x
+                bad = 0
+                continue
+            dist = math.sqrt((r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2)
+            thresh = 92.0 if (260 <= y <= 345) else 76.0
+            if a >= 128 and dist <= thresh:
+                rx = x
+                bad = 0
+            else:
+                bad += 1
+                if bad >= 3:
+                    break
+        raw_right[y] = float(max(272, min(417, rx)))
+
+    # Anchor forehead rows cleanly to valid cheek widths, and lower neck rows to upper neck
+    ref_l = sum(raw_left[175:255]) / 80.0
+    ref_r = sum(raw_right[175:255]) / 80.0
+    for y in range(0, 108):
+        raw_left[y] = ref_l
+        raw_right[y] = ref_r
+    neck_ref_l = sum(raw_left[315:355]) / 40.0
+    neck_ref_r = sum(raw_right[315:355]) / 40.0
+    for y in range(365, UV_SIZE):
+        raw_left[y] = neck_ref_l
+        raw_right[y] = neck_ref_r
+
+    # Smooth boundaries vertically and inset 6px to eliminate background anti-aliasing halos
+    left_in = [0.0] * UV_SIZE
+    right_in = [0.0] * UV_SIZE
+    for y in range(UV_SIZE):
+        y0 = max(0, y - 10)
+        y1 = min(UV_SIZE - 1, y + 10)
+        cnt = float(y1 - y0 + 1)
+        sl = sum(raw_left[yy] for yy in range(y0, y1 + 1)) / cnt
+        sr_edge = sum(raw_right[yy] for yy in range(y0, y1 + 1)) / cnt
+        left_in[y] = min(242.0, sl + 7.0)
+        right_in[y] = max(270.0, sr_edge - 7.0)
+
+    # 2. Row-wise bilinear cylindrical stretch of pure face skin across full width
+    out = Image.new("RGBA", (UV_SIZE, UV_SIZE), (0, 0, 0, 0))
+    opx = out.load()
+    outer_l = 44.0
+    outer_r = float(UV_SIZE - 44)
+    strength = min(1.0, max(0.0, stretch_strength))
+
+    def sample_bilinear(fx: float, y: int) -> tuple[int, int, int, int]:
+        x0 = max(0, min(UV_SIZE - 2, int(fx)))
+        f = max(0.0, min(1.0, fx - x0))
+        c0 = spx[x0, y]
+        c1 = spx[x0 + 1, y]
+        inv = 1.0 - f
+        return (
+            int(round(c0[0] * inv + c1[0] * f)),
+            int(round(c0[1] * inv + c1[1] * f)),
+            int(round(c0[2] * inv + c1[2] * f)),
+            int(round(c0[3] * inv + c1[3] * f)),
+        )
+
+    for y in range(UV_SIZE):
+        li = left_in[y]
+        ri = right_in[y]
+        # Keep eyes/nose/mouth core fixed, but taper inward on slim chin/neck so wall pixels never leak in
+        row_core_l = max(float(core_l), li + 10.0)
+        row_core_r = min(float(core_r), ri - 10.0)
+        if row_core_l > 246.0:
+            row_core_l = 246.0
+        if row_core_r < 266.0:
+            row_core_r = 266.0
+        span_l = max(8.0, row_core_l - li)
+        span_r = max(8.0, ri - row_core_r)
+        edge_l = sample_bilinear(min(250.0, li + 4.0), y)
+        edge_r = sample_bilinear(max(262.0, ri - 4.0), y)
+
+        for x in range(UV_SIZE):
+            if row_core_l <= x <= row_core_r:
+                opx[x, y] = spx[x, y]
+            elif x < row_core_l:
+                if x >= outer_l:
+                    t = (row_core_l - x) / max(1.0, row_core_l - outer_l)
+                    s = 0.25 * t + 0.75 * math.sin(t * math.pi * 0.5)
+                    sx = row_core_l - span_l * (s * strength + min(1.0, (row_core_l - x) / span_l) * (1.0 - strength))
+                    sx = max(li, min(row_core_l, sx))
+                    opx[x, y] = sample_bilinear(sx, y)
+                else:
+                    fade = x / outer_l
+                    opx[x, y] = (edge_l[0], edge_l[1], edge_l[2], int(round(edge_l[3] * fade)))
+            else:
+                if x <= outer_r:
+                    t = (x - row_core_r) / max(1.0, outer_r - row_core_r)
+                    s = 0.25 * t + 0.75 * math.sin(t * math.pi * 0.5)
+                    sx = row_core_r + span_r * (s * strength + min(1.0, (x - row_core_r) / span_r) * (1.0 - strength))
+                    sx = min(ri, max(row_core_r, sx))
+                    opx[x, y] = sample_bilinear(sx, y)
+                else:
+                    fade = (UV_SIZE - 1 - x) / (UV_SIZE - 1 - outer_r)
+                    opx[x, y] = (edge_r[0], edge_r[1], edge_r[2], int(round(edge_r[3] * max(0.0, fade))))
+
+    return out
+
+
+def _heal_back_head_seam(img_rgb: Image.Image, blend_width: int = 58) -> Image.Image:
+    """
+    Eliminate the vertical back-of-head UV seam where x=0 meets x=511 on NBA 2K14's 3D head mesh.
+    Smoothly blends the left (0..blend_width) and right (512-blend_width..512) edges toward their
+    shared row-wise average so pixel(0, y) == pixel(511, y) with smooth horizontal gradients.
+    """
+    out = img_rgb.convert("RGB").copy()
+    px = out.load()
+    bw = max(12, min(110, int(blend_width)))
+
+    # Compute smooth row-wise midpoint color across x=0 and x=511
+    mid_rows: list[tuple[float, float, float]] = []
+    for y in range(UV_SIZE):
+        lr = lg = lb = rr = rg = rb = 0.0
+        sample_w = 10
+        for k in range(sample_w):
+            c_l = px[k, y]
+            c_r = px[UV_SIZE - 1 - k, y]
+            lr += c_l[0]; lg += c_l[1]; lb += c_l[2]
+            rr += c_r[0]; rg += c_r[1]; rb += c_r[2]
+        mid_rows.append((
+            0.5 * (lr + rr) / sample_w,
+            0.5 * (lg + rg) / sample_w,
+            0.5 * (lb + rb) / sample_w,
+        ))
+
+    # Gentle vertical smoothing of the seam target so no horizontal banding appears down the back
+    smooth_mid: list[tuple[float, float, float]] = []
+    for y in range(UV_SIZE):
+        y0 = max(0, y - 4)
+        y1 = min(UV_SIZE - 1, y + 4)
+        cnt = y1 - y0 + 1
+        sr = sum(mid_rows[yy][0] for yy in range(y0, y1 + 1)) / cnt
+        sg = sum(mid_rows[yy][1] for yy in range(y0, y1 + 1)) / cnt
+        sb = sum(mid_rows[yy][2] for yy in range(y0, y1 + 1)) / cnt
+        smooth_mid.append((sr, sg, sb))
+
+    # Apply cosine-eased blend on both edges toward smooth_mid[y] (preserving high-freq micro detail)
+    for y in range(UV_SIZE):
+        mr, mg, mb = smooth_mid[y]
+        for k in range(bw):
+            # w = 1.0 right at edge (k=0), smoothly easing to 0.0 at k=bw
+            t = k / float(bw)
+            w = 0.5 * (1.0 + math.cos(math.pi * t))
+            # Left edge x = k
+            r, g, b = px[k, y]
+            px[k, y] = (
+                max(0, min(255, int(round(r * (1.0 - w) + mr * w)))),
+                max(0, min(255, int(round(g * (1.0 - w) + mg * w)))),
+                max(0, min(255, int(round(b * (1.0 - w) + mb * w)))),
+            )
+            # Right edge x = 511 - k
+            rx = UV_SIZE - 1 - k
+            r2, g2, b2 = px[rx, y]
+            px[rx, y] = (
+                max(0, min(255, int(round(r2 * (1.0 - w) + mr * w)))),
+                max(0, min(255, int(round(g2 * (1.0 - w) + mg * w)))),
+                max(0, min(255, int(round(b2 * (1.0 - w) + mb * w)))),
+            )
+    return out
+
+
+def _heal_neck_seam(
+    img_rgb: Image.Image,
+    skin_rgb: tuple[float, float, float],
+    neck_start_y: int = 378,
+) -> tuple[Image.Image, tuple[float, float, float]]:
+    """
+    Smoothly blend the lower neck band (y >= neck_start_y) into a clean, uniform skin tone
+    free of shirt collars, shadows, or harsh edges, and return (healed_img, exact_neck_rgb)
+    so body_arms can be color-matched to the EXACT bottom-neck RGB (zero neck-to-torso seam!).
+    """
+    # Natural NBA 2K14 neck tone is ~90% of cheek luminance (matching retail png0195.iff neck/torso ratio!)
+    nr = max(18.0, min(240.0, skin_rgb[0] * 0.90))
+    ng = max(15.0, min(235.0, skin_rgb[1] * 0.89))
+    nb = max(12.0, min(230.0, skin_rgb[2] * 0.89))
+    neck_rgb = (nr, ng, nb)
+
+    out = img_rgb.convert("RGB").copy()
+    px = out.load()
+    y0 = max(345, min(420, int(neck_start_y)))
+    full_y = min(456, y0 + 62)
+    span = float(max(20, full_y - y0))
+
+    for y in range(y0, UV_SIZE):
+        # Smooth S-curve transition from real jaw/upper-neck into 100% uniform neck_rgb by y=full_y
+        u = min(1.0, (y - y0) / span)
+        w = 0.5 * (1.0 - math.cos(math.pi * u))
+        for x in range(UV_SIZE):
+            r, g, b = px[x, y]
+            grain = ((((x * 29 + y * 67) ^ (x * y)) & 3) - 1) * 1.2
+            tr = nr + grain
+            tg = ng + grain
+            tb = nb + grain
+            px[x, y] = (
+                max(0, min(255, int(round(r * (1.0 - w) + tr * w)))),
+                max(0, min(255, int(round(g * (1.0 - w) + tg * w)))),
+                max(0, min(255, int(round(b * (1.0 - w) + tb * w)))),
+            )
+    return out, neck_rgb
 
 
 def _make_feathered_ellipse_mask(box: tuple[int, int, int, int], blur_radius: float, strength: float = 1.0) -> Image.Image:
@@ -349,27 +622,34 @@ def _suppress_non_skin_border(
     (prevents bedroom walls, dark backgrounds, or shirts from bleeding onto the neck/cheeks).
     """
     cx0, cy0, cx1, cy1 = core_box
+    ecx = 0.5 * (cx0 + cx1)
+    ecy = 0.5 * (cy0 + cy1)
+    erx = max(1.0, 0.5 * (cx1 - cx0))
+    ery = max(1.0, 0.5 * (cy1 - cy0))
     sr, sg, sb = skin_rgb
     out_mask = mask.copy()
     mpx = out_mask.load()
     lpx = layer_rgba.load()
     for y in range(UV_SIZE):
+        dy = (y - ecy) / ery
+        dy2 = dy * dy
         for x in range(UV_SIZE):
             mv = mpx[x, y]
             if mv == 0:
                 continue
-            # Always keep central facial features (eyes, eyebrows, nose, lips) untouched
-            if cx0 <= x <= cx1 and cy0 <= y <= cy1:
+            # Always keep central facial features (eyes, eyebrows, nose, lips) untouched inside ellipse
+            dx = (x - ecx) / erx
+            if dx * dx + dy2 <= 1.0:
                 continue
             r, g, b, a = lpx[x, y]
             if a < 64:
                 mpx[x, y] = 0
                 continue
             dist = math.sqrt((r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2)
-            if dist > 88.0:
-                fade = max(0.0, 1.0 - (dist - 88.0) / 55.0)
+            if dist > 78.0:
+                fade = max(0.0, 1.0 - (dist - 78.0) / 48.0)
                 mpx[x, y] = int(round(mv * fade))
-    return out_mask.filter(ImageFilter.GaussianBlur(radius=3))
+    return out_mask.filter(ImageFilter.GaussianBlur(radius=5))
 
 
 def generate_cyberface_textures(
@@ -405,6 +685,8 @@ def generate_cyberface_textures(
 
     bald_mode = bool(params.get("bald_mode", True))
     full_uv_mode = bool(params.get("full_uv_mode", False))
+    auto_stretch_uv = bool(params.get("auto_stretch_uv", True))
+    seamless_fix = bool(params.get("seamless_fix", True))
     remove_tattoos = bool(params.get("remove_tattoos", True))
     warmth = float(params.get("warmth", 0.0))
     brightness = float(params.get("brightness", 1.0))
@@ -423,7 +705,7 @@ def generate_cyberface_textures(
     front_uv = _apply_tone_adjustments(front_uv, warmth=warmth, brightness=brightness, contrast=contrast)
     skin_rgb = _estimate_skin_rgb(front_uv)
 
-    # 2. Build clean bald head + neck base matching user's real skin tone
+    # 2. Build clean bald head + neck base (or skin-matched hair base) matching user's real skin tone
     if full_uv_mode or bald_mode or base_diffuse is None:
         composed = _build_bald_head_base(skin_rgb, base_ao=base_ao, warmth=0.0, brightness=1.0)
     else:
@@ -455,7 +737,10 @@ def generate_cyberface_textures(
         full_mask = alpha_ch.filter(ImageFilter.GaussianBlur(radius=2.5))
         composed = Image.composite(front_uv, composed, full_mask)
     else:
-        # 3. Blend optional side profile photo onto BOTH side temples/cheeks/ears (mirrored cleanly!)
+        # 3. Auto-Stretch Single Front Photo cylindrically across cheeks/temples/sides (if enabled)
+        front_layer = _cylindrical_stretch_front_uv(front_uv, skin_rgb, stretch_strength=0.85) if auto_stretch_uv else front_uv
+
+        # 4. Blend optional side profile photo onto BOTH side temples/cheeks/ears (mirrored cleanly!)
         if side_photo is not None and s_blend > 0.02:
             right_side_uv = _transform_photo_onto_uv(
                 side_photo,
@@ -479,31 +764,43 @@ def generate_cyberface_textures(
             composed = Image.composite(right_side_uv, composed, r_mask)
             composed = Image.composite(left_side_uv, composed, l_mask)
 
-        # 4. Blend front photo onto central face with background suppression around jaw/cheeks
-        outer_face_mask = _make_feathered_ellipse_mask((142, 102, 370, 368), blur_radius=24, strength=0.95)
-        inner_face_mask = _make_feathered_ellipse_mask((162, 126, 350, 338), blur_radius=14, strength=1.0)
+        # 5. Blend front photo (standard or cylindrically stretched) onto head UV with background suppression
+        if auto_stretch_uv:
+            outer_face_mask = _make_feathered_ellipse_mask((44, 96, 468, 412), blur_radius=34, strength=0.98)
+            inner_face_mask = _make_feathered_ellipse_mask((152, 122, 360, 342), blur_radius=18, strength=1.0)
+        else:
+            outer_face_mask = _make_feathered_ellipse_mask((142, 102, 370, 368), blur_radius=24, strength=0.95)
+            inner_face_mask = _make_feathered_ellipse_mask((162, 126, 350, 338), blur_radius=14, strength=1.0)
+
         front_mask = ImageChops.lighter(outer_face_mask, inner_face_mask)
         if bald_mode:
             top_fade = Image.new("L", (UV_SIZE, UV_SIZE), 255)
             tpx = top_fade.load()
-            for y in range(0, 142):
-                val = max(0, min(255, int(255 * ((y - 94) / 48.0)))) if y > 94 else 0
+            for y in range(0, 146):
+                val = max(0, min(255, int(255 * ((y - 98) / 48.0)))) if y > 98 else 0
                 for x in range(UV_SIZE):
                     tpx[x, y] = val
             front_mask = ImageChops.multiply(front_mask, top_fade)
 
-        front_mask = _suppress_non_skin_border(front_uv, front_mask, skin_rgb, core_box=(172, 155, 340, 326))
-        front_mask = ImageChops.multiply(front_mask, front_uv.split()[3])
-        composed = Image.composite(front_uv, composed, front_mask)
+        front_mask = _suppress_non_skin_border(front_layer, front_mask, skin_rgb, core_box=(178, 150, 334, 314))
+        front_mask = ImageChops.multiply(front_mask, front_layer.split()[3])
+        composed = Image.composite(front_layer, composed, front_mask)
 
     preview_rgb = composed.convert("RGB")
 
-    # 5. Attach NBA 2K14 DXT5 specular alpha channel
+    # 6. Seamless Back-of-Head (x=0 <-> x=511) & Neck-to-Body Harmonization
+    body_target_rgb = skin_rgb
+    if seamless_fix:
+        preview_rgb = _heal_back_head_seam(preview_rgb, blend_width=58)
+        neck_y = 394 if full_uv_mode else 376
+        preview_rgb, body_target_rgb = _heal_neck_seam(preview_rgb, skin_rgb, neck_start_y=neck_y)
+
+    # 7. Attach NBA 2K14 DXT5 specular alpha channel
     spec_alpha = _build_clean_specular_alpha(base_diffuse, bald_mode=bald_mode)
     face_diffuse = preview_rgb.convert("RGBA")
     face_diffuse.putalpha(spec_alpha)
 
-    # 6. Build matched green normal map
+    # 8. Build matched green normal map
     face_normal = _enhance_green_normal_map(
         base_normal,
         preview_rgb,
@@ -511,9 +808,9 @@ def generate_cyberface_textures(
         detail_strength=normal_detail,
     )
 
-    # 7. Color-match body/arms texture and optionally remove base player's tattoos
+    # 9. Color-match body/arms texture to the EXACT neck seam RGB and optionally remove base player's tattoos
     body_arms = (
-        match_body_texture(base_body, skin_rgb, remove_tattoos=remove_tattoos)
+        match_body_texture(base_body, body_target_rgb, remove_tattoos=remove_tattoos)
         if base_body is not None
         else None
     )
