@@ -404,6 +404,7 @@ def generate_cyberface_textures(
     s_facing_right = bool(params.get("side_facing_right", True))
 
     bald_mode = bool(params.get("bald_mode", True))
+    full_uv_mode = bool(params.get("full_uv_mode", False))
     remove_tattoos = bool(params.get("remove_tattoos", True))
     warmth = float(params.get("warmth", 0.0))
     brightness = float(params.get("brightness", 1.0))
@@ -423,7 +424,7 @@ def generate_cyberface_textures(
     skin_rgb = _estimate_skin_rgb(front_uv)
 
     # 2. Build clean bald head + neck base matching user's real skin tone
-    if bald_mode or base_diffuse is None:
+    if full_uv_mode or bald_mode or base_diffuse is None:
         composed = _build_bald_head_base(skin_rgb, base_ao=base_ao, warmth=0.0, brightness=1.0)
     else:
         composed = _color_match_layer(
@@ -433,46 +434,67 @@ def generate_cyberface_textures(
             strength=0.9,
         )
 
-    # 3. Blend optional side profile photo onto BOTH side temples/cheeks/ears (mirrored cleanly!)
-    if side_photo is not None and s_blend > 0.02:
-        right_side_uv = _transform_photo_onto_uv(
-            side_photo,
-            scale_x=s_scale,
-            scale_y=s_scale,
-            offset_x=135 + s_off_x,
-            offset_y=s_off_y,
-            rotation_deg=s_rot,
-            flip_h=s_facing_right,
-        )
-        right_side_uv = _apply_tone_adjustments(right_side_uv, warmth=warmth, brightness=brightness, contrast=contrast)
-        right_side_uv = _color_match_layer(right_side_uv, (355, 195, 425, 275), skin_rgb, strength=0.82)
-        left_side_uv = ImageOps.mirror(right_side_uv)
-
-        r_mask = _make_feathered_ellipse_mask((328, 152, 452, 342), blur_radius=22, strength=s_blend)
-        r_mask = _suppress_non_skin_border(right_side_uv, r_mask, skin_rgb, core_box=(396, 195, 434, 248))
-        l_mask = ImageOps.mirror(r_mask)
-        r_mask = ImageChops.multiply(r_mask, right_side_uv.split()[3])
-        l_mask = ImageChops.multiply(l_mask, left_side_uv.split()[3])
-
-        composed = Image.composite(right_side_uv, composed, r_mask)
-        composed = Image.composite(left_side_uv, composed, l_mask)
-
-    # 4. Blend front photo onto central face with background suppression around jaw/cheeks
-    outer_face_mask = _make_feathered_ellipse_mask((142, 102, 370, 368), blur_radius=24, strength=0.95)
-    inner_face_mask = _make_feathered_ellipse_mask((162, 126, 350, 338), blur_radius=14, strength=1.0)
-    front_mask = ImageChops.lighter(outer_face_mask, inner_face_mask)
-    if bald_mode:
-        top_fade = Image.new("L", (UV_SIZE, UV_SIZE), 255)
-        tpx = top_fade.load()
-        for y in range(0, 142):
-            val = max(0, min(255, int(255 * ((y - 94) / 48.0)))) if y > 94 else 0
+    if full_uv_mode:
+        # Preserve 100% of the uploaded unwrapped UV texture (face, ears, dome, jaw & neck),
+        # while smoothly replacing only transparent or solid white/black outer cutout corners with matched skin.
+        alpha_ch = front_uv.split()[3].copy()
+        fpx = front_uv.load()
+        apx = alpha_ch.load()
+        for y in range(UV_SIZE):
             for x in range(UV_SIZE):
-                tpx[x, y] = val
-        front_mask = ImageChops.multiply(front_mask, top_fade)
+                if apx[x, y] < 16:
+                    apx[x, y] = 0
+                    continue
+                # Never touch inner face (eyes, brows, nostrils, mouth)
+                if 135 <= x <= 377 and 105 <= y <= 355:
+                    continue
+                r, g, b, _ = fpx[x, y]
+                if (r > 240 and g > 240 and b > 240) or (r < 18 and g < 18 and b < 18):
+                    apx[x, y] = 0
+        # Soft feather only where alpha transitions from cutout to skin
+        full_mask = alpha_ch.filter(ImageFilter.GaussianBlur(radius=2.5))
+        composed = Image.composite(front_uv, composed, full_mask)
+    else:
+        # 3. Blend optional side profile photo onto BOTH side temples/cheeks/ears (mirrored cleanly!)
+        if side_photo is not None and s_blend > 0.02:
+            right_side_uv = _transform_photo_onto_uv(
+                side_photo,
+                scale_x=s_scale,
+                scale_y=s_scale,
+                offset_x=135 + s_off_x,
+                offset_y=s_off_y,
+                rotation_deg=s_rot,
+                flip_h=s_facing_right,
+            )
+            right_side_uv = _apply_tone_adjustments(right_side_uv, warmth=warmth, brightness=brightness, contrast=contrast)
+            right_side_uv = _color_match_layer(right_side_uv, (355, 195, 425, 275), skin_rgb, strength=0.82)
+            left_side_uv = ImageOps.mirror(right_side_uv)
 
-    front_mask = _suppress_non_skin_border(front_uv, front_mask, skin_rgb, core_box=(172, 155, 340, 326))
-    front_mask = ImageChops.multiply(front_mask, front_uv.split()[3])
-    composed = Image.composite(front_uv, composed, front_mask)
+            r_mask = _make_feathered_ellipse_mask((328, 152, 452, 342), blur_radius=22, strength=s_blend)
+            r_mask = _suppress_non_skin_border(right_side_uv, r_mask, skin_rgb, core_box=(396, 195, 434, 248))
+            l_mask = ImageOps.mirror(r_mask)
+            r_mask = ImageChops.multiply(r_mask, right_side_uv.split()[3])
+            l_mask = ImageChops.multiply(l_mask, left_side_uv.split()[3])
+
+            composed = Image.composite(right_side_uv, composed, r_mask)
+            composed = Image.composite(left_side_uv, composed, l_mask)
+
+        # 4. Blend front photo onto central face with background suppression around jaw/cheeks
+        outer_face_mask = _make_feathered_ellipse_mask((142, 102, 370, 368), blur_radius=24, strength=0.95)
+        inner_face_mask = _make_feathered_ellipse_mask((162, 126, 350, 338), blur_radius=14, strength=1.0)
+        front_mask = ImageChops.lighter(outer_face_mask, inner_face_mask)
+        if bald_mode:
+            top_fade = Image.new("L", (UV_SIZE, UV_SIZE), 255)
+            tpx = top_fade.load()
+            for y in range(0, 142):
+                val = max(0, min(255, int(255 * ((y - 94) / 48.0)))) if y > 94 else 0
+                for x in range(UV_SIZE):
+                    tpx[x, y] = val
+            front_mask = ImageChops.multiply(front_mask, top_fade)
+
+        front_mask = _suppress_non_skin_border(front_uv, front_mask, skin_rgb, core_box=(172, 155, 340, 326))
+        front_mask = ImageChops.multiply(front_mask, front_uv.split()[3])
+        composed = Image.composite(front_uv, composed, front_mask)
 
     preview_rgb = composed.convert("RGB")
 

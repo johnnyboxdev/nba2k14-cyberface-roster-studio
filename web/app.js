@@ -498,12 +498,17 @@ async function scanFolders() {
     }
 
     const baseSel = $("baseIffSelect");
+    const prevBase = baseSel.value;
     if (data.available_bases && data.available_bases.length > 0) {
       baseSel.innerHTML = data.available_bases.map((b) => {
         const star = b.recommended ? "★ " : "";
         return `<option value="${b.path}" data-note="${b.note}">${star}${b.name} (${b.file})</option>`;
       }).join("");
+      if (prevBase && data.available_bases.some((b) => b.path === prevBase)) {
+        baseSel.value = prevBase;
+      }
       await loadBaseGhost(baseSel.value);
+      if (state.frontPhotoDataUrl) generatePreview();
     } else {
       baseSel.innerHTML = `<option value="">No pngXXXX.iff files found in game folder</option>`;
     }
@@ -1080,6 +1085,7 @@ function getFaceParams() {
     side_offset_x: parseFloat($("sideOffX").value),
     side_offset_y: parseFloat($("sideOffY").value),
     side_facing_right: $("sideFacingRight").checked,
+    full_uv_mode: $("fullUvModeCheck").checked,
     bald_mode: $("baldModeCheck").checked,
     remove_tattoos: $("removeTattoosCheck").checked,
   };
@@ -1407,7 +1413,16 @@ function setupEventListeners() {
     $("rosPathInput").value = e.target.value;
     scanFolders();
   });
-  $("baseIffSelect").addEventListener("change", (e) => loadBaseGhost(e.target.value));
+  $("baseIffSelect").addEventListener("change", async (e) => {
+    await loadBaseGhost(e.target.value);
+    if (state.frontPhotoDataUrl) generatePreview();
+  });
+
+  for (const id of ["fullUvModeCheck", "baldModeCheck", "removeTattoosCheck"]) {
+    $(id).addEventListener("change", () => {
+      if (state.frontPhotoDataUrl) generatePreview();
+    });
+  }
 
   $("frontPhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "front"));
   $("sidePhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "side"));
