@@ -497,20 +497,10 @@ async function scanFolders() {
       quick.style.display = "none";
     }
 
-    const baseSel = $("baseIffSelect");
-    const prevBase = baseSel.value;
-    if (data.available_bases && data.available_bases.length > 0) {
-      baseSel.innerHTML = data.available_bases.map((b) => {
-        const star = b.recommended ? "★ " : "";
-        return `<option value="${b.path}" data-note="${b.note}">${star}${b.name} (${b.file})</option>`;
-      }).join("");
-      if (prevBase && data.available_bases.some((b) => b.path === prevBase)) {
-        baseSel.value = prevBase;
-      }
-      await loadBaseGhost(baseSel.value);
+    renderBaseHeadshapesDropdown($("baseIffFilter") ? $("baseIffFilter").value : "");
+    if ($("baseIffSelect").value) {
+      await loadBaseGhost($("baseIffSelect").value);
       if (state.frontPhotoDataUrl) generatePreview();
-    } else {
-      baseSel.innerHTML = `<option value="">No pngXXXX.iff files found in game folder</option>`;
     }
 
     $("cfIdInput").value = data.next_cf_id || 9001;
@@ -534,6 +524,37 @@ async function scanFolders() {
   } finally {
     $("scanBtn").disabled = false;
     $("scanBtn").textContent = "Scan Game & Roster";
+  }
+}
+
+function renderBaseHeadshapesDropdown(query = "") {
+  const baseSel = $("baseIffSelect");
+  const all = state.scan?.available_bases || [];
+  if (!all.length) {
+    baseSel.innerHTML = `<option value="">No pngXXXX.iff files found in game folder</option>`;
+    return;
+  }
+  const prevBase = baseSel.value;
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter((b) =>
+        (b.name || "").toLowerCase().includes(q) ||
+        (b.file || "").toLowerCase().includes(q) ||
+        (b.id || "").toLowerCase().includes(q)
+      )
+    : all;
+
+  if (!filtered.length) {
+    baseSel.innerHTML = `<option value="">No headshape matched "${query}"</option>`;
+    return;
+  }
+  baseSel.innerHTML = filtered.map((b) => {
+    const star = b.recommended ? "★ " : "";
+    return `<option value="${b.path}" data-note="${b.note || ""}">${star}${b.name} (${b.file})</option>`;
+  }).join("");
+
+  if (prevBase && filtered.some((b) => b.path === prevBase)) {
+    baseSel.value = prevBase;
   }
 }
 
@@ -1488,6 +1509,15 @@ function setupEventListeners() {
   $("rosQuickSelect").addEventListener("change", (e) => {
     $("rosPathInput").value = e.target.value;
     scanFolders();
+  });
+  $("baseIffFilter").addEventListener("input", async (e) => {
+    const prev = $("baseIffSelect").value;
+    renderBaseHeadshapesDropdown(e.target.value);
+    const next = $("baseIffSelect").value;
+    if (next && next !== prev) {
+      await loadBaseGhost(next);
+      if (state.frontPhotoDataUrl) generatePreview();
+    }
   });
   $("baseIffSelect").addEventListener("change", async (e) => {
     await loadBaseGhost(e.target.value);

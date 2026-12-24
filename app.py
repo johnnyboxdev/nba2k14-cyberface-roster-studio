@@ -48,6 +48,13 @@ EXPORTS_DIR = APP_ROOT / "exports"
 RECOMMENDED_BASES = [
     {"id": "0839", "file": "png0839.iff", "name": "Tony Parker", "note": "Sharp jaw, lean nose, clean shaved dome (Best Derek Ramsay shape)"},
     {"id": "0195", "file": "png0195.iff", "name": "Kobe Bryant", "note": "Symmetrical chiseled bald headshape"},
+    {"id": "1443", "file": "png1443.iff", "name": "Glen Davis", "note": "Bald dome, full round cheeks & broad jaw (Best stocky/Boss Atan shape)"},
+    {"id": "1386", "file": "png1386.iff", "name": "Chuck Hayes", "note": "Round bald head, full cheeks, compact nose & stocky neck"},
+    {"id": "1260", "file": "png1260.iff", "name": "Raymond Felton", "note": "Rounder guard face with clean shaved scalp"},
+    {"id": "1169", "file": "png1169.iff", "name": "Jameer Nelson", "note": "Compact round bald guard headshape"},
+    {"id": "0198", "file": "png0198.iff", "name": "Derek Fisher", "note": "Clean bald dome with wider athletic jaw"},
+    {"id": "0822", "file": "png0822.iff", "name": "Zach Randolph", "note": "Broad rugged bald headshape"},
+    {"id": "0934", "file": "png0934.iff", "name": "Carlos Boozer", "note": "Wide muscular bald headshape"},
     {"id": "0013", "file": "png0013.iff", "name": "Ray Allen", "note": "Smooth balanced athletic bald skull"},
     {"id": "0802", "file": "png0802.iff", "name": "Shane Battier", "note": "Lean face, straight nose, clean headshape"},
     {"id": "0816", "file": "png0816.iff", "name": "Richard Jefferson", "note": "Smooth bald dome, angular jawline"},
@@ -136,31 +143,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
         if not ros_path.exists() and ros_files:
             ros_path = Path(ros_files[0])
 
-    # Discover base headshape .iff files
-    available_bases: list[dict[str, Any]] = []
-    if game_dir.exists():
-        for rec in RECOMMENDED_BASES:
-            p = game_dir / rec["file"]
-            if p.exists():
-                available_bases.append({**rec, "path": str(p), "recommended": True})
-        # Also include up to 40 other pngXXXX.iff files found in folder
-        seen = {b["file"].lower() for b in available_bases}
-        extra = sorted(game_dir.glob("png[0-9][0-9][0-9][0-9].iff"))
-        for p in extra:
-            if p.name.lower() in seen:
-                continue
-            cid = p.stem[3:]
-            available_bases.append({
-                "id": cid,
-                "file": p.name,
-                "name": f"Player CF #{cid}",
-                "note": "Found in your NBA 2K14 folder",
-                "path": str(p),
-                "recommended": False,
-            })
-            if len(available_bases) >= 50:
-                break
-
+    # Load roster first so every pngXXXX.iff in game_dir can be labeled with its real player name
     roster_info: dict[str, Any] = {
         "loaded": False,
         "error": None,
@@ -168,22 +151,51 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
         "custom_players": [],
         "all_players": [],
     }
+    cf_to_player_name: dict[int, str] = {}
     if ros_path.exists() and ros_path.is_file():
         try:
             rf = RosterFile.from_file(ros_path)
+            all_pl = rf.list_all_players()
+            for pl in all_pl:
+                cid_int = pl.get("cf_id")
+                if isinstance(cid_int, int) and 0 <= cid_int < 65535 and cid_int not in cf_to_player_name:
+                    cf_to_player_name[cid_int] = pl["name"]
             roster_info = {
                 "loaded": True,
                 "path": str(ros_path),
                 "crc_valid": rf.crc_valid_on_load,
                 "teams": rf.list_teams(),
                 "custom_players": rf.list_custom_players(),
-                "all_players": rf.list_all_players(),
+                "all_players": all_pl,
                 "next_blank_pid": rf.find_next_blank_player_slot(),
             }
         except Exception as exc:
             roster_info["error"] = str(exc)
     else:
         roster_info["error"] = f"Roster file not found: {ros_path}"
+
+    # Discover ALL base headshape pngXXXX.iff files in game_dir (no 50-file cap!)
+    available_bases: list[dict[str, Any]] = []
+    if game_dir.exists():
+        for rec in RECOMMENDED_BASES:
+            p = game_dir / rec["file"]
+            if p.exists():
+                available_bases.append({**rec, "path": str(p), "recommended": True})
+        seen = {b["file"].lower() for b in available_bases}
+        extra = sorted(game_dir.glob("png[0-9][0-9][0-9][0-9].iff"))
+        for p in extra:
+            if p.name.lower() in seen:
+                continue
+            cid = p.stem[3:]
+            real_name = cf_to_player_name.get(int(cid)) if cid.isdigit() else None
+            available_bases.append({
+                "id": cid,
+                "file": p.name,
+                "name": real_name or f"Player CF #{cid}",
+                "note": f"3D headshape from {real_name}" if real_name else "Found in your NBA 2K14 folder",
+                "path": str(p),
+                "recommended": False,
+            })
 
     return {
         "game_dir": str(game_dir),
