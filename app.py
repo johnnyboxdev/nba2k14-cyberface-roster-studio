@@ -504,6 +504,20 @@ class StudioHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if parsed.path == "/api/repair-roster":
+                ros_path = Path(body.get("ros_path", ""))
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster file not found: {ros_path}"}, status=404)
+                    return
+                rf = RosterFile.from_file(ros_path)
+                save_res = rf.save(ros_path, make_backup=True)
+                self._send_json({
+                    "ok": True,
+                    "roster": save_res,
+                    "repaired": save_res.get("repaired", {}),
+                })
+                return
+
             if parsed.path == "/api/import-team-art":
                 game_dir = Path(body.get("game_dir", ""))
                 ros_path = Path(body.get("ros_path", ""))

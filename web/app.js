@@ -1504,8 +1504,42 @@ async function runImport() {
   }
 }
 
+async function repairRosterFile() {
+  const rosPath = $("rosPathInput").value.trim();
+  if (!rosPath) {
+    showToast("Select a .ROS roster file first!");
+    return;
+  }
+  const btn = $("repairRosBtn");
+  btn.disabled = true;
+  btn.textContent = "Repairing...";
+  try {
+    const res = await fetch("/api/repair-roster", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ros_path: rosPath }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || "Repair failed");
+    const rep = data.repaired || {};
+    const total = (rep.fixed_player_headers || 0) + (rep.fixed_self_ids || 0) + (rep.fixed_teams || 0);
+    if (total > 0) {
+      showToast(`✅ Repaired .ROS! Fixed ${rep.fixed_player_headers || 0} player header(s), ${rep.fixed_self_ids || 0} ID(s), ${rep.fixed_teams || 0} team lineup(s).`);
+    } else {
+      showToast("✅ Roster .ROS verified clean & CRC32 updated!");
+    }
+    await scanFolders();
+  } catch (err) {
+    showToast("Repair failed: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🔧 Repair .ROS";
+  }
+}
+
 function setupEventListeners() {
   $("scanBtn").addEventListener("click", scanFolders);
+  $("repairRosBtn").addEventListener("click", repairRosterFile);
   $("rosQuickSelect").addEventListener("change", (e) => {
     $("rosPathInput").value = e.target.value;
     scanFolders();

@@ -508,6 +508,8 @@ class RosterFile:
         team_map = {t["tid"]: t["label"] for t in self.list_teams()}
         out: list[dict[str, Any]] = []
         for pid in range(NUM_PLAYERS):
+            if 1350 <= pid <= 1383:
+                continue
             cur = self._player_base(pid)
             ln = self.read_utf16(self.bb.read_bits(cur - 26 * 8, 16))
             fn = self.read_utf16(self.bb.read_bits(cur - 22 * 8, 16))
@@ -531,7 +533,7 @@ class RosterFile:
                 "jersey": jersey,
                 "cf_id": cf_id,
                 "ovr": ovr_est,
-                "is_custom": 966 <= pid <= 1383,
+                "is_custom": 966 <= pid < 1350,
             })
         return out
 
@@ -657,9 +659,9 @@ class RosterFile:
         }
 
     def list_custom_players(self) -> list[dict[str, Any]]:
-        """List already-created players in the CAP/blank pool (pid 966..1383)."""
+        """List already-created players in the CAP/blank pool (pid 966..1349; 1350..1383 reserved for team strings)."""
         out = []
-        for pid in range(966, 1384):
+        for pid in range(966, 1350):
             p = self.read_player(pid)
             if not p["is_blank"] and (p["first_name"] or p["last_name"]):
                 out.append({
@@ -682,6 +684,15 @@ class RosterFile:
                 return pid
         raise RuntimeError("No unused blank player slots remaining in this roster file!")
 
+    def _reserved_team_string_offsets(self) -> set[int]:
+        """Set of all 16-char Name Bank offsets reserved from pid 1350..1383."""
+        offs: set[int] = set()
+        for pid in range(1350, 1384):
+            cur = self._player_base(pid)
+            offs.add(self.bb.read_bits(cur - 26 * 8, 16))
+            offs.add(self.bb.read_bits(cur - 22 * 8, 16))
+        return offs
+
     def _allocate_team_string_slot(self, text: str, max_chars: int = 16) -> int:
         """
         Allocate an unused 16-char string buffer from high reserved slots (pid 1350..1383)
@@ -699,24 +710,36 @@ class RosterFile:
 
     def rename_team(self, tid: int, city: str, name: str, abbr: str) -> None:
         tcur = self._team_base(tid)
+        pool_offs = self._reserved_team_string_offsets()
         if name.strip():
+            clean_nm = name.strip()[:16]
             existing_nm_co = self.bb.read_bits(tcur, 16)
-            existing_nm = self.read_utf16(existing_nm_co)
-            if existing_nm != name.strip():
-                nm_co = self._allocate_team_string_slot(name.strip(), max_chars=16)
-                self.bb.write_bits(tcur, 16, nm_co)
+            if self.read_utf16(existing_nm_co) != clean_nm:
+                if existing_nm_co in pool_offs:
+                    self.write_utf16_in_place(existing_nm_co, clean_nm, max_chars=16)
+                else:
+                    nm_co = self._allocate_team_string_slot(clean_nm, max_chars=16)
+                    self.bb.write_bits(tcur, 16, nm_co)
         if abbr.strip():
             clean_ab = abbr.strip().upper()[:4]
             existing_ab_co = self.bb.read_bits(tcur + 4 * 8, 16)
             if self.read_utf16(existing_ab_co) != clean_ab:
-                ab_co = self._allocate_team_string_slot(clean_ab, max_chars=4)
-                self.bb.write_bits(tcur + 4 * 8, 16, ab_co)
+                if existing_ab_co in pool_offs:
+                    self.write_utf16_in_place(existing_ab_co, clean_ab, max_chars=4)
+                else:
+                    ab_co = self._allocate_team_string_slot(clean_ab, max_chars=4)
+                    self.bb.write_bits(tcur + 4 * 8, 16, ab_co)
         if city.strip():
+            clean_ct = city.strip()[:16]
             existing_ct_co = self.bb.read_bits(tcur + 8 * 8, 16)
-            if self.read_utf16(existing_ct_co) != city.strip():
-                ct_co = self._allocate_team_string_slot(city.strip(), max_chars=16)
-                self.bb.write_bits(tcur + 8 * 8, 16, ct_co)
-                self.bb.write_bits(tcur + 12 * 8, 16, ct_co)
+            if self.read_utf16(existing_ct_co) != clean_ct:
+                if existing_ct_co in pool_offs:
+                    self.write_utf16_in_place(existing_ct_co, clean_ct, max_chars=16)
+                    self.bb.write_bits(tcur + 12 * 8, 16, existing_ct_co)
+                else:
+                    ct_co = self._allocate_team_string_slot(clean_ct, max_chars=16)
+                    self.bb.write_bits(tcur + 8 * 8, 16, ct_co)
+                    self.bb.write_bits(tcur + 12 * 8, 16, ct_co)
 
     def set_team_colors(self, tid: int, color1_hex: str | None = None, color2_hex: str | None = None) -> None:
         """Update Team Primary (+50B..+52B) and Secondary (+54B..+56B) RGB colors in .ROS."""
@@ -735,8 +758,8 @@ class RosterFile:
                 self.bb.write_bits(tcur + 56 * 8, 8, rgb2[2])
 
     def set_team_starters(self, tid: int, starter_pids: list[int]) -> None:
-        """Write 5 starter PIDs cleanly into all 6 lineup tables of team tid."""
-        if len(starter_pids) != 5:
+        """Write 5 distinct starter PIDs cleanly into all 6 lineup tables of team tid."""
+        if len(starter_pids) != 5 or len(set(starter_pids)) != 5:
             return
         tcur = self._team_base(tid)
         for table_off in (126, 166, 186, 206, 226, 246):
@@ -744,6 +767,7 @@ class RosterFile:
                 off_b = tcur + (table_off + idx * 4) * 8
                 if self.bb.read_bits(off_b, 16) == 0x0103:
                     self.bb.write_bits(off_b + 16, 16, int(spid))
+        self._sanitize_team_lineups(tid)
 
     def copy_player_dna(
         self,
@@ -783,6 +807,116 @@ class RosterFile:
             # All 58 tendencies: +365B+4b .. +422B+4b (58 bytes)
             self.bb.copy_bits(scur + 365 * 8 + 4, dcur + 365 * 8 + 4, 58 * 8)
 
+    def _sanitize_team_lineups(self, tid: int) -> bool:
+        """
+        Ensure team tid has deduplicated roster slots, accurate Team.NumPlayers (+43B),
+        and zero duplicate or dangling PIDs in all 6 lineup tables (+126B..+266B).
+        Returns True if any inconsistency was repaired.
+        """
+        tcur = self._team_base(tid)
+        repaired = False
+
+        raw_pids: list[int] = []
+        roster_pids: list[int] = []
+        seen_r: set[int] = set()
+        for k in range(20):
+            hi = self.bb.read_bits(tcur - 82 * 8 + k * 32, 16)
+            lo = self.bb.read_bits(tcur - 82 * 8 + k * 32 + 16, 16)
+            if hi == 0x0103 and lo < NUM_PLAYERS:
+                raw_pids.append(lo)
+                if lo not in seen_r:
+                    seen_r.add(lo)
+                    roster_pids.append(lo)
+
+        if not roster_pids:
+            return False
+
+        if len(roster_pids) != len(raw_pids):
+            repaired = True
+            for k in range(20):
+                if k < len(roster_pids):
+                    self.bb.write_bits(tcur - 82 * 8 + k * 32, 16, 0x0103)
+                    self.bb.write_bits(tcur - 82 * 8 + k * 32 + 16, 16, roster_pids[k])
+                else:
+                    self.bb.write_bits(tcur - 82 * 8 + k * 32, 32, 0)
+
+        if self.bb.read_bits(tcur + 43 * 8, 8) != len(roster_pids):
+            self.bb.write_bits(tcur + 43 * 8, 8, len(roster_pids))
+            repaired = True
+
+        roster_set = set(roster_pids)
+        for table_off, table_len in ((126, 10), (166, 5), (186, 5), (206, 5), (226, 5), (246, 5)):
+            active_slots: list[tuple[int, int]] = []
+            for i in range(table_len):
+                off_b = tcur + (table_off + i * 4) * 8
+                if self.bb.read_bits(off_b, 16) == 0x0103:
+                    active_slots.append((off_b, self.bb.read_bits(off_b + 16, 16)))
+            if not active_slots:
+                continue
+
+            # Keep first valid occurrence of each player in this lineup table
+            used: set[int] = set()
+            bad_indices: list[int] = []
+            for idx, (_, spid) in enumerate(active_slots):
+                if spid in roster_set and spid not in used:
+                    used.add(spid)
+                elif spid not in roster_set:
+                    bad_indices.append(idx)
+                elif len(used) < len(roster_pids):
+                    # Duplicate slot while another valid roster teammate is unused
+                    bad_indices.append(idx)
+
+            if bad_indices:
+                unused = [p for p in roster_pids if p not in used]
+                for idx in bad_indices:
+                    off_b, old_p = active_slots[idx]
+                    if old_p not in roster_set:
+                        repl = unused.pop(0) if unused else roster_pids[idx % len(roster_pids)]
+                        self.bb.write_bits(off_b + 16, 16, repl)
+                        used.add(repl)
+                        repaired = True
+                    elif unused:
+                        repl = unused.pop(0)
+                        self.bb.write_bits(off_b + 16, 16, repl)
+                        used.add(repl)
+                        repaired = True
+
+        return repaired
+
+    def repair_integrity(self) -> dict[str, int]:
+        """
+        Verify & automatically repair critical NBA 2K14 .ROS structural invariants:
+        1. Every player record's -32B header (0x0103, pid) — fixes corruption from 4-byte copy overflow
+           that caused blank names & game crashes when adding a 2nd custom player.
+        2. Every player record's SelfID (+296B+7b == pid).
+        3. Every active team's NumPlayers (+43B) and duplicate/dangling lineup slots.
+        """
+        fixed_headers = 0
+        fixed_self_ids = 0
+        for pid in range(NUM_PLAYERS):
+            cur = self._player_base(pid)
+            hi = self.bb.read_bits(cur - 32 * 8, 16)
+            lo = self.bb.read_bits(cur - 30 * 8, 16)
+            if hi != 0x0103 or lo != pid:
+                self.bb.write_bits(cur - 32 * 8, 16, 0x0103)
+                self.bb.write_bits(cur - 30 * 8, 16, pid)
+                fixed_headers += 1
+            sid = self.bb.read_bits(cur + 296 * 8 + 7, 16)
+            if sid != pid:
+                self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
+                fixed_self_ids += 1
+
+        fixed_teams = 0
+        for tid in range(NUM_TEAMS):
+            if self._sanitize_team_lineups(tid):
+                fixed_teams += 1
+
+        return {
+            "fixed_player_headers": fixed_headers,
+            "fixed_self_ids": fixed_self_ids,
+            "fixed_teams": fixed_teams,
+        }
+
     def remove_player_from_all_teams(self, pid: int) -> None:
         for tid in range(NUM_TEAMS):
             tcur = self._team_base(tid)
@@ -803,15 +937,9 @@ class RosterFile:
                         self.bb.write_bits(tcur - 82 * 8 + k * 32 + 16, 16, pids[k])
                     else:
                         self.bb.write_bits(tcur - 82 * 8 + k * 32, 32, 0)
-                # Keep Team.NumPlayers (+43B) in sync with active roster count
+                # Keep Team.NumPlayers (+43B) in sync and replace dangling lineup refs without creating duplicates
                 self.bb.write_bits(tcur + 43 * 8, 8, len(pids))
-                # Clear any dangling references to pid in this team's 35 lineup slots (+126B..+266B)
-                if pids:
-                    fallback = pids[0]
-                    for slot_i in range(35):
-                        off_b = tcur + (126 + slot_i * 4) * 8
-                        if self.bb.read_bits(off_b, 16) == 0x0103 and self.bb.read_bits(off_b + 16, 16) == pid:
-                            self.bb.write_bits(off_b + 16, 16, fallback)
+                self._sanitize_team_lineups(tid)
 
     def add_player_to_team(self, pid: int, tid: int, make_starter: bool = True, pos1: int = 1) -> dict[str, Any]:
         """Assign pid to team tid (never overwriting stars; puts in open slot or last bench slot)."""
@@ -849,29 +977,39 @@ class RosterFile:
                 self.bb.write_bits(tcur - 82 * 8 + k * 32, 32, 0)
         self.bb.write_bits(tcur + 43 * 8, 8, len(slots))
 
-        # Optionally insert into starting 5 lineup slots matching primary position (0..4)
+        # Optionally insert into starting 5 lineup slots matching primary position (0..4) without creating duplicates
         if make_starter:
             start_idx = max(0, min(4, pos1))
             # Exact verified 2K14 lineup tables of (0x0103, pid) 32-bit pairs:
             # +126B (10-man active rotation: starters 0..4, bench 5..9)
             # +166B, +186B, +206B, +226B, +246B (five 5-man situational lineups)
-            rot_pids: list[int] = []
-            for i in range(10):
-                off_b = tcur + (126 + i * 4) * 8
-                if self.bb.read_bits(off_b, 16) == 0x0103:
-                    rot_pids.append(self.bb.read_bits(off_b + 16, 16))
-            old_starter = rot_pids[start_idx] if start_idx < len(rot_pids) else None
+            for table_off, table_len in ((126, 10), (166, 5), (186, 5), (206, 5), (226, 5), (246, 5)):
+                target_off = tcur + (table_off + start_idx * 4) * 8
+                if self.bb.read_bits(target_off, 16) != 0x0103:
+                    continue
+                old_starter = self.bb.read_bits(target_off + 16, 16)
+                # If pid already exists elsewhere in this lineup table, swap old_starter into that slot
+                for j in range(table_len):
+                    if j == start_idx:
+                        continue
+                    j_off = tcur + (table_off + j * 4) * 8
+                    if self.bb.read_bits(j_off, 16) == 0x0103 and self.bb.read_bits(j_off + 16, 16) == pid:
+                        self.bb.write_bits(j_off + 16, 16, old_starter)
+                self.bb.write_bits(target_off + 16, 16, pid)
 
-            for table_off in (126, 166, 186, 206, 226, 246):
-                off_b = tcur + (table_off + start_idx * 4) * 8
-                if self.bb.read_bits(off_b, 16) == 0x0103:
-                    self.bb.write_bits(off_b + 16, 16, pid)
+                # For the 10-man rotation (+126B), keep bumped starter on bench slot 9 if not already in rotation
+                if table_off == 126 and old_starter != pid:
+                    rot_now = [
+                        self.bb.read_bits(tcur + (126 + i * 4) * 8 + 16, 16)
+                        for i in range(10)
+                        if self.bb.read_bits(tcur + (126 + i * 4) * 8, 16) == 0x0103
+                    ]
+                    if old_starter not in rot_now:
+                        bench_off = tcur + (126 + 9 * 4) * 8
+                        if self.bb.read_bits(bench_off, 16) == 0x0103:
+                            self.bb.write_bits(bench_off + 16, 16, old_starter)
 
-            # Keep bumped starter in the 10-man bench rotation (slot 9) if not already on bench
-            if old_starter is not None and old_starter != pid and old_starter not in rot_pids[5:]:
-                bench_off = tcur + (126 + 9 * 4) * 8
-                if self.bb.read_bits(bench_off, 16) == 0x0103:
-                    self.bb.write_bits(bench_off + 16, 16, old_starter)
+        self._sanitize_team_lineups(tid)
 
         # Set player's TeamID1 / IsFA1 and TeamID2 / IsFA2
         pcur = self._player_base(pid)
@@ -940,18 +1078,22 @@ class RosterFile:
         nk_co = self.bb.read_bits(cur - 18 * 8, 16)
 
         if is_new:
-            # Clone clean active NBA player template (animations, valid flags, tendencies, shoes, contracts)
-            # Player record spans from -28B to +427B+4b relative to PortraitID
+            # Clone clean active NBA player template (animations, valid flags, tendencies, shoes, contracts).
+            # CRITICAL: A player record spans [cur - 32B, cur + 423B+4b) = 3644 bits (P_STRIDE):
+            #   - [cur - 32B .. cur - 28B) is THIS player's 32-bit record header (0x0103, pid).
+            #   - [cur - 28B .. cur + 423B+4b) is the 3612-bit (P_STRIDE - 32) player body.
+            # Never copy full P_STRIDE starting at -28B, or it overflows 4 bytes into pid+1's -32B header!
             src_start = self._player_base(template_pid) - 28 * 8
             dst_start = cur - 28 * 8
-            self.bb.copy_bits(src_start, dst_start, P_STRIDE)
-            # Restore this slot's own dedicated Name Bank pointers AND SelfID (+296B+7b)!
+            self.bb.copy_bits(src_start, dst_start, P_STRIDE - 32)
+            # Restore this slot's own dedicated Name Bank pointers!
             self.bb.write_bits(cur - 26 * 8, 16, ln_co)
             self.bb.write_bits(cur - 22 * 8, 16, fn_co)
             self.bb.write_bits(cur - 18 * 8, 16, nk_co)
-            self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
 
-        # Always guarantee SelfID matches this slot's pid
+        # Always guarantee THIS player's -32B Record Header (0x0103, pid) AND SelfID (+296B+7b == pid)
+        self.bb.write_bits(cur - 32 * 8, 16, 0x0103)
+        self.bb.write_bits(cur - 30 * 8, 16, pid)
         self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
 
         # Selective Animation & Hot Zone DNA copying (mix-and-match from any real NBA player!)
@@ -1055,6 +1197,8 @@ class RosterFile:
             shutil.copy2(target, bp)
             backup_path = str(bp)
 
+        # Auto-heal any corrupted player headers or duplicate lineups before finalizing CRC32
+        repair_stats = self.repair_integrity()
         crc = self.update_crc32()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(bytes(self.buf))
@@ -1063,4 +1207,5 @@ class RosterFile:
             "backup_path": backup_path,
             "crc32": f"{crc:#010x}",
             "size": len(self.buf),
+            "repaired": repair_stats,
         }
