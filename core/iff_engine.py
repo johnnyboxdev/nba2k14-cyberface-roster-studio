@@ -271,7 +271,7 @@ class CyberfaceIff:
         for idx, meta in enumerate(self.sections_meta):
             if idx == 1:
                 if meta["ctype"] == 6:
-                    zstream = zlib.compress(new_sec1_bytes, level=6)
+                    zstream = zlib.compress(new_sec1_bytes, level=9)
                     new_cmp = 16 + len(zstream)
                     zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_cmp, 6)
                     blk = zheader + zstream

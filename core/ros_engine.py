@@ -411,6 +411,7 @@ class RosterFile:
         if city.strip():
             ct_co = self._allocate_team_string_slot(city.strip(), max_chars=16)
             self.bb.write_bits(tcur + 8 * 8, 16, ct_co)
+            self.bb.write_bits(tcur + 12 * 8, 16, ct_co)
 
     def remove_player_from_all_teams(self, pid: int) -> None:
         for tid in range(NUM_TEAMS):
@@ -432,6 +433,15 @@ class RosterFile:
                         self.bb.write_bits(tcur - 82 * 8 + k * 32 + 16, 16, pids[k])
                     else:
                         self.bb.write_bits(tcur - 82 * 8 + k * 32, 32, 0)
+                # Keep Team.NumPlayers (+43B) in sync with active roster count
+                self.bb.write_bits(tcur + 43 * 8, 8, len(pids))
+                # Clear any dangling references to pid in this team's 35 lineup slots (+126B..+266B)
+                if pids:
+                    fallback = pids[0]
+                    for slot_i in range(35):
+                        off_b = tcur + (126 + slot_i * 4) * 8
+                        if self.bb.read_bits(off_b, 16) == 0x0103 and self.bb.read_bits(off_b + 16, 16) == pid:
+                            self.bb.write_bits(off_b + 16, 16, fallback)
 
     def add_player_to_team(self, pid: int, tid: int, make_starter: bool = True, pos1: int = 1) -> dict[str, Any]:
         """Assign pid to team tid (never overwriting stars; puts in open slot or last bench slot)."""
@@ -460,26 +470,38 @@ class RosterFile:
             self.bb.write_bits(rcur + 257 * 8 + 1, 16, 0)
             self.bb.write_bits(rcur + 260 * 8 + 1, 8, 0)
 
-        # Write updated roster array
+        # Write updated roster array AND update Team.NumPlayers (+43B)!
         for k in range(20):
             if k < len(slots):
                 self.bb.write_bits(tcur - 82 * 8 + k * 32, 16, 0x0103)
                 self.bb.write_bits(tcur - 82 * 8 + k * 32 + 16, 16, slots[k])
             else:
                 self.bb.write_bits(tcur - 82 * 8 + k * 32, 32, 0)
+        self.bb.write_bits(tcur + 43 * 8, 8, len(slots))
 
         # Optionally insert into starting 5 lineup slots matching primary position (0..4)
         if make_starter:
             start_idx = max(0, min(4, pos1))
-            # Check primary lineup tables (+128B is the 10-man rotation: starters 0..4, bench 5..9;
-            # +168B, +192B, +212B, +232B are situational 5-man lineups)
-            # Notice each lineup entry has pid at +0B (16b) and 0x0103 at +2B (16b), OR 0x0103 at -2B:
-            # Verify Team 13 pattern: at +128B: [172, 0x0103, 173, 0x0103, ...], so entry k is at +128B + k*4B (16b pid)!
-            for table_off in (128, 168, 192, 212, 232):
-                # Check if table slot already has valid 0x0103 tag right after it
-                tag = self.bb.read_bits(tcur + table_off * 8 + start_idx * 32 + 16, 16)
-                if tag == 0x0103:
-                    self.bb.write_bits(tcur + table_off * 8 + start_idx * 32, 16, pid)
+            # Exact verified 2K14 lineup tables of (0x0103, pid) 32-bit pairs:
+            # +126B (10-man active rotation: starters 0..4, bench 5..9)
+            # +166B, +186B, +206B, +226B, +246B (five 5-man situational lineups)
+            rot_pids: list[int] = []
+            for i in range(10):
+                off_b = tcur + (126 + i * 4) * 8
+                if self.bb.read_bits(off_b, 16) == 0x0103:
+                    rot_pids.append(self.bb.read_bits(off_b + 16, 16))
+            old_starter = rot_pids[start_idx] if start_idx < len(rot_pids) else None
+
+            for table_off in (126, 166, 186, 206, 226, 246):
+                off_b = tcur + (table_off + start_idx * 4) * 8
+                if self.bb.read_bits(off_b, 16) == 0x0103:
+                    self.bb.write_bits(off_b + 16, 16, pid)
+
+            # Keep bumped starter in the 10-man bench rotation (slot 9) if not already on bench
+            if old_starter is not None and old_starter != pid and old_starter not in rot_pids[5:]:
+                bench_off = tcur + (126 + 9 * 4) * 8
+                if self.bb.read_bits(bench_off, 16) == 0x0103:
+                    self.bb.write_bits(bench_off + 16, 16, old_starter)
 
         # Set player's TeamID1 / IsFA1 and TeamID2 / IsFA2
         pcur = self._player_base(pid)
@@ -536,10 +558,14 @@ class RosterFile:
             src_start = self._player_base(template_pid) - 28 * 8
             dst_start = cur - 28 * 8
             self.bb.copy_bits(src_start, dst_start, P_STRIDE)
-            # Restore this slot's own dedicated Name Bank pointers!
+            # Restore this slot's own dedicated Name Bank pointers AND SelfID (+296B+7b)!
             self.bb.write_bits(cur - 26 * 8, 16, ln_co)
             self.bb.write_bits(cur - 22 * 8, 16, fn_co)
             self.bb.write_bits(cur - 18 * 8, 16, nk_co)
+            self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
+
+        # Always guarantee SelfID matches this slot's pid
+        self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
 
         # Write UTF-16LE First & Last Name into this slot's 16-char buffers
         self.write_utf16_in_place(fn_co, first_name or "Player", max_chars=16)
