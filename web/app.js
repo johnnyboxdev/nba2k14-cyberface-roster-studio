@@ -541,6 +541,8 @@ async function loadExistingCustomPlayer() {
     $("skinToneSelect").value = String(p.skin_tone ?? 4);
     $("bodyTypeSelect").value = String(p.body_type ?? 1);
     $("muscleToneSelect").value = String(p.muscle_tone ?? 1);
+    if ($("handSelect")) $("handSelect").value = String(p.hand ?? 1);
+    if ($("dunkHandSelect")) $("dunkHandSelect").value = String(p.dunk_hand ?? (p.hand ?? 1));
     $("birthYearInput").value = p.birth_year || 1994;
     $("birthMonthInput").value = p.birth_month || 6;
     $("birthDayInput").value = p.birth_day || 15;
@@ -1533,8 +1535,9 @@ function refreshImportSummary() {
     .filter(Boolean);
   const sigSummary = sigNames.length ? sigNames.join(", ") : "None";
 
+  const handText = $("handSelect")?.value === "0" ? "Left-Handed" : "Right-Handed";
   const rows = [
-    ["Player", `${name} (#${$("jerseyInput").value}, ${pos1}, ${hFt}'${hIn}", ${w} lbs)`],
+    ["Player", `${name} (#${$("jerseyInput").value}, ${pos1}, ${hFt}'${hIn}", ${w} lbs, ${handText})`],
     ["Estimated OVR", `${$("estOvr").textContent} (42 ratings + 58 tendencies)`],
     [`Badges (${sigNames.length}/5)`, sigSummary],
     ["Signature Animations", animSummary],
@@ -1576,6 +1579,8 @@ async function runImport() {
         jersey: parseInt($("jerseyInput").value || "23", 10),
         pos1: parseInt($("pos1Select").value, 10),
         pos2: parseInt($("pos2Select").value, 10),
+        hand: parseInt($("handSelect")?.value ?? "1", 10),
+        dunk_hand: parseInt($("dunkHandSelect")?.value ?? "1", 10),
         height_ft: parseInt($("heightFtInput").value, 10),
         height_in: parseInt($("heightInInput").value, 10),
         weight_lbs: parseFloat($("weightInput").value || "195"),
@@ -1700,6 +1705,8 @@ function resetPlayerForm(goToFaceTab = true) {
   $("bodyTypeSelect").value = "1";
   $("muscleToneSelect").value = "1";
   $("skinToneSelect").value = "3";
+  if ($("handSelect")) $("handSelect").value = "1";
+  if ($("dunkHandSelect")) $("dunkHandSelect").value = "1";
   state.selectedDnaPlayer = null;
   if ($("dnaSearchInput")) $("dnaSearchInput").value = "";
   if ($("dnaSearchResults")) $("dnaSearchResults").style.display = "none";
@@ -1961,6 +1968,14 @@ function setupEventListeners() {
   });
 
   $("cfIdInput").addEventListener("input", () => { updateCfFilenamePreview(); refreshImportSummary(); });
+  if ($("handSelect")) {
+    $("handSelect").addEventListener("change", () => {
+      if ($("dunkHandSelect") && $("dunkHandSelect").value !== "2") {
+        $("dunkHandSelect").value = $("handSelect").value;
+      }
+      refreshImportSummary();
+    });
+  }
   for (const id of ["customTeamCity", "customTeamName", "customTeamAbbr", "firstNameInput", "lastNameInput", "jerseyInput", "pos1Select", "heightFtInput", "heightInInput", "weightInput"]) {
     $(id).addEventListener("input", refreshImportSummary);
     $(id).addEventListener("change", refreshImportSummary);

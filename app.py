@@ -417,6 +417,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                     jersey=int(player_cfg.get("jersey", 23)),
                     pos1=int(player_cfg.get("pos1", 1)),
                     pos2=int(player_cfg.get("pos2", 2)),
+                    hand=int(player_cfg.get("hand", 1)),
+                    dunk_hand=int(player_cfg["dunk_hand"]) if player_cfg.get("dunk_hand") not in (None, "") else None,
                     skin_tone=int(player_cfg.get("skin_tone", gen["recommended_skin_tone"])),
                     body_type=int(player_cfg.get("body_type", 2)),
                     muscle_tone=int(player_cfg.get("muscle_tone", 1)),

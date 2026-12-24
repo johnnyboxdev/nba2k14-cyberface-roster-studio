@@ -509,6 +509,8 @@ class RosterFile:
         jersey = self.bb.read_bits(cur + 5 * 8 + 4, 8)
         pos1 = self.bb.read_bits(cur + 25 * 8, 3)
         pos2 = self.bb.read_bits(cur + 25 * 8 + 3, 3)
+        hand = self.bb.read_bits(cur + 27 * 8 + 7, 1)  # 0=Left, 1=Right
+        dunk_hand = self.bb.read_bits(cur + 28 * 8, 2)  # 0=Left, 1=Right, 2=Either
         cf_id = self.bb.read_bits(cur + 30 * 8 + 2, 16)
         generic_face = self.bb.read_bits(cur + 121 * 8 + 2, 1)
         body_type = self.bb.read_bits(cur + 121 * 8 + 4, 2)
@@ -538,6 +540,8 @@ class RosterFile:
             "jersey": jersey,
             "pos1": pos1,
             "pos2": pos2,
+            "hand": hand,
+            "dunk_hand": dunk_hand,
             "body_type": body_type,
             "muscle_tone": muscle_tone,
             "skin_tone": skin_tone,
@@ -1135,6 +1139,8 @@ class RosterFile:
         jersey: int,
         pos1: int,
         pos2: int,
+        hand: int = 1,  # 0=Left, 1=Right
+        dunk_hand: int | None = None,  # 0=Left, 1=Right, 2=Either (defaults to hand)
         skin_tone: int,
         body_type: int,
         muscle_tone: int,
@@ -1232,13 +1238,17 @@ class RosterFile:
         self.bb.write_bits(cur + 121 * 8 + 6, 1, max(0, min(1, int(muscle_tone))))
         self.bb.write_bits(cur + 121 * 8 + 7, 3, max(0, min(5, int(skin_tone))))
 
-        # DOB, Jersey #, Positions
+        # DOB, Jersey #, Positions, Shooting Hand (+27B+7b: 0=Left, 1=Right), Dunk Hand (+28B: 0=Left, 1=Right, 2=Either)
         self.bb.write_bits(cur + 16, 12, max(1950, min(2015, int(birth_year))))
         self.bb.write_bits(cur + 28, 4, max(1, min(12, int(birth_month))))
         self.bb.write_bits(cur + 32, 5, max(1, min(31, int(birth_day))))
         self.bb.write_bits(cur + 5 * 8 + 4, 8, max(0, min(99, int(jersey))))
         self.bb.write_bits(cur + 25 * 8, 3, max(0, min(4, int(pos1))))
         self.bb.write_bits(cur + 25 * 8 + 3, 3, max(0, min(5, int(pos2))))
+        sh = 0 if int(hand) == 0 else 1
+        dh = sh if dunk_hand is None else max(0, min(2, int(dunk_hand)))
+        self.bb.write_bits(cur + 27 * 8 + 7, 1, sh)
+        self.bb.write_bits(cur + 28 * 8, 2, dh)
 
         # All 42 skill ratings
         for key, idx in RATING_KEY_TO_IDX.items():
