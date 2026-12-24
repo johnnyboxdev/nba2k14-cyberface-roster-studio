@@ -1,6 +1,6 @@
 @echo off
-setlocal
-title Build Standalone EXE — NBA 2K14 Studio
+setlocal EnableExtensions
+title Build Standalone EXE - NBA 2K14 Studio
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
