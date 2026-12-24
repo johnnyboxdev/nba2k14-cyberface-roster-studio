@@ -35,6 +35,11 @@ from core.ros_engine import (
     TENDENCY_PRESETS,
     RosterFile,
 )
+from core.team_art_engine import (
+    extract_current_team_logo,
+    patch_all_logo_archives,
+    patch_jersey_iff,
+)
 
 APP_ROOT = Path(__file__).resolve().parent
 WEB_DIR = APP_ROOT / "web"
@@ -443,7 +448,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 away_p = game_dir / details["away_jersey_file"]
                 details["home_jersey_exists"] = home_p.exists()
                 details["away_jersey_exists"] = away_p.exists()
-                details["logos_large_exists"] = (game_dir / "logos_large.iff").exists()
+                logo_arcs = [
+                    bn for bn in ("logos_large", "logos_medium", "logos_small", "logos_tiny")
+                    if (game_dir / f"{bn}.iff").exists() and (game_dir / f"{bn}.cdf").exists()
+                ]
+                details["detected_logo_archives"] = logo_arcs
+                cur_logo = extract_current_team_logo(game_dir, details["art_id"]) if logo_arcs else None
+                details["current_logo_png"] = _img_to_data_url(cur_logo) if cur_logo is not None else None
                 self._send_json({"ok": True, "team": details})
                 return
 
@@ -478,6 +489,77 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "team": rf.read_team_details(tid),
                     "roster": save_res,
+                })
+                return
+
+            if parsed.path == "/api/import-team-art":
+                game_dir = Path(body.get("game_dir", ""))
+                ros_path = Path(body.get("ros_path", ""))
+                tid = int(body.get("tid", 34))
+                if not game_dir.exists():
+                    self._send_json({"error": f"NBA 2K14 folder not found: {game_dir}"}, status=400)
+                    return
+
+                art_id = body.get("art_id")
+                team_back_label = f"{body.get('city', '')} {body.get('name', '')}".strip()
+                if art_id is None and ros_path.exists():
+                    rf_tmp = RosterFile.from_file(ros_path)
+                    td = rf_tmp.read_team_details(tid)
+                    art_id = td["art_id"]
+                    if not team_back_label:
+                        team_back_label = f"{td['city']} {td['name']}".strip()
+                art_id = int(art_id if art_id is not None else 70)
+
+                logo_img = _data_url_to_img(body["logo_png"]) if body.get("logo_png") else None
+                patched_home = None
+                patched_away = None
+                patched_logos: list[dict[str, Any]] = []
+                warnings: list[str] = []
+
+                if body.get("patch_home", True):
+                    home_p = game_dir / f"uh{art_id:03d}.iff"
+                    if home_p.exists():
+                        patched_home = patch_jersey_iff(
+                            home_p,
+                            design=body.get("home_design", {}),
+                            logo_img=logo_img,
+                            team_back_label=team_back_label,
+                            make_backup=True,
+                        )
+                    else:
+                        warnings.append(f"Home jersey file {home_p.name} not found in game folder.")
+
+                if body.get("patch_away", True):
+                    away_p = game_dir / f"ua{art_id:03d}.iff"
+                    if away_p.exists():
+                        patched_away = patch_jersey_iff(
+                            away_p,
+                            design=body.get("away_design", {}),
+                            logo_img=logo_img,
+                            team_back_label=team_back_label,
+                            make_backup=True,
+                        )
+                    else:
+                        warnings.append(f"Away jersey file {away_p.name} not found in game folder.")
+
+                if body.get("patch_logos", True) and logo_img is not None:
+                    patched_logos = patch_all_logo_archives(game_dir, art_id, logo_img, make_backup=True)
+                    if not patched_logos:
+                        warnings.append(f"No logos_*.iff/.cdf archives found with slot logo{art_id:03d}.")
+
+                if not (patched_home or patched_away or patched_logos):
+                    self._send_json({
+                        "error": "Nothing was patched. " + (" ".join(warnings) or "Check that your jersey/logo files exist in the NBA 2K14 folder."),
+                    }, status=400)
+                    return
+
+                self._send_json({
+                    "ok": True,
+                    "art_id": art_id,
+                    "home_jersey": patched_home,
+                    "away_jersey": patched_away,
+                    "logos": patched_logos,
+                    "warnings": warnings,
                 })
                 return
 

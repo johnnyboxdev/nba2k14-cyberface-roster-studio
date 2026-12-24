@@ -520,11 +520,29 @@
           <div class="jersey-designer-layout">
             <div class="jersey-canvas-col">
               <canvas id="jerseyCanvas" width="460" height="520"></canvas>
-              <div class="btn-row" style="margin-top:10px;">
-                <button id="syncTeamColorsBtn" class="btn btn-secondary">Sync Team Colors</button>
-                <button id="saveTeamDesignBtn" class="btn btn-primary">Save Logo &amp; Jersey PNGs</button>
+              <div class="toggle-row" style="margin:10px 0 8px;">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="patchHomeCheck" checked />
+                  <span>Patch Home Jersey (<code id="patchHomeLabel">uh070.iff</code>)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="patchAwayCheck" checked />
+                  <span>Patch Away Jersey (<code id="patchAwayLabel">ua070.iff</code>)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="patchLogosCheck" checked />
+                  <span>Patch Team Logo in all <code>logos_*.iff / .cdf</code> archives (auto-backup ✓)</span>
+                </label>
               </div>
-              <div id="designSaveNote" class="hint" style="margin-top:8px;"></div>
+              <button id="importTeamArtBtn" class="btn btn-import" style="margin-top:4px; padding:12px 14px; font-size:14px;">
+                🏀 IMPORT LOGO &amp; JERSEYS TO NBA 2K14
+              </button>
+              <div class="btn-row" style="margin-top:8px;">
+                <button id="syncTeamColorsBtn" class="btn btn-secondary">Sync Team Colors</button>
+                <button id="saveTeamDesignBtn" class="btn btn-secondary">Save Preview PNGs</button>
+              </div>
+              <div id="designSaveNote" class="hint" style="margin-top:6px;"></div>
+              <div id="teamArtResultBox" class="result-box" style="display:none; margin-top:10px;"></div>
             </div>
 
             <div class="jersey-controls-col">

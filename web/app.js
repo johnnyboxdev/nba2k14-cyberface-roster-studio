@@ -648,7 +648,24 @@ async function loadTeamStudioDetails(tid) {
 
     const hOk = t.home_jersey_exists ? "✓ found" : "not found";
     const aOk = t.away_jersey_exists ? "✓ found" : "not found";
-    $("jerseyIffInfo").innerHTML = `Team <strong>${t.city} ${t.name}</strong> uses <code>${t.home_jersey_file}</code> (${hOk}) &amp; <code>${t.away_jersey_file}</code> (${aOk}). Upload a logo &amp; design your jerseys below!`;
+    const arcs = (t.detected_logo_archives || []).length;
+    $("patchHomeLabel").textContent = `${t.home_jersey_file} (${hOk})`;
+    $("patchAwayLabel").textContent = `${t.away_jersey_file} (${aOk})`;
+    $("jerseyIffInfo").innerHTML = `Team <strong>${t.city} ${t.name}</strong> → <code>${t.home_jersey_file}</code> (${hOk}), <code>${t.away_jersey_file}</code> (${aOk}), and <strong>${arcs}</strong> logo archive(s) ready for one-click in-game import!`;
+
+    if (!state.teamLogoDataUrl && t.current_logo_png) {
+      $("teamLogoThumb").src = t.current_logo_png;
+      $("teamLogoThumb").style.display = "block";
+      $("logoDropInner").style.display = "none";
+      const img = new Image();
+      img.onload = () => {
+        if (!state.teamLogoDataUrl) {
+          state.teamLogoImgObj = img;
+          drawJerseyCanvas();
+        }
+      };
+      img.src = t.current_logo_png;
+    }
 
     state.jerseys.home.wordmark = (t.city || t.name || "TEAM").toUpperCase().slice(0, 14);
     state.jerseys.away.wordmark = (t.name || t.city || "TEAM").toUpperCase().slice(0, 14);
@@ -1063,6 +1080,65 @@ async function saveTeamDesignAssets() {
     showToast("Saved custom Logo & Home/Away Jersey PNGs!");
   } catch (err) {
     showToast("Design export failed: " + err.message);
+  }
+}
+
+async function importTeamArtToGame() {
+  if (!state.teamDetails) {
+    showToast("Scan your game folder & roster first!");
+    return;
+  }
+  const btn = $("importTeamArtBtn");
+  const resBox = $("teamArtResultBox");
+  btn.disabled = true;
+  btn.textContent = "Packing Jerseys & Logos into NBA 2K14 (with Backups)...";
+  resBox.style.display = "none";
+  try {
+    const res = await fetch("/api/import-team-art", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        game_dir: $("gameDirInput").value.trim(),
+        ros_path: $("rosPathInput").value.trim(),
+        tid: state.teamDetails.tid,
+        art_id: state.teamDetails.art_id,
+        city: $("tsCityInput").value.trim(),
+        name: $("tsNameInput").value.trim(),
+        abbr: $("tsAbbrInput").value.trim(),
+        logo_png: state.teamLogoDataUrl || state.teamDetails.current_logo_png || null,
+        home_design: state.jerseys.home,
+        away_design: state.jerseys.away,
+        patch_home: $("patchHomeCheck").checked,
+        patch_away: $("patchAwayCheck").checked,
+        patch_logos: $("patchLogosCheck").checked && Boolean(state.teamLogoDataUrl),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || "Team art import failed");
+
+    const lines = [];
+    if (data.home_jersey) lines.push(`• Home Jersey patched: <code>${data.home_jersey.iff_path}</code>`);
+    if (data.away_jersey) lines.push(`• Away Jersey patched: <code>${data.away_jersey.iff_path}</code>`);
+    if (data.logos && data.logos.length > 0) {
+      lines.push(`• Custom Logo patched into <strong>${data.logos.length}</strong> archive(s): ${data.logos.map((l) => `<code>${l.archive}</code> (${l.size})`).join(", ")}`);
+    } else if ($("patchLogosCheck").checked && !state.teamLogoDataUrl) {
+      lines.push(`• Logo archives skipped (upload a custom PNG logo to replace the team logo).`);
+    }
+    if (data.warnings && data.warnings.length > 0) {
+      lines.push(`• Note: ${data.warnings.join(" ")}`);
+    }
+
+    resBox.className = "result-box result-ok";
+    resBox.innerHTML = `<strong>✅ Imported Custom Team Art into NBA 2K14!</strong><br/>${lines.join("<br/>")}<br/><small style="color:#bbf7d0;">Safety backups were created automatically next to every patched file.</small>`;
+    resBox.style.display = "block";
+    showToast("Jerseys & Logos imported into NBA 2K14!");
+  } catch (err) {
+    resBox.className = "result-box result-err";
+    resBox.innerHTML = `<strong>❌ Team Art Import Failed:</strong> ${err.message}`;
+    resBox.style.display = "block";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🏀 IMPORT LOGO & JERSEYS TO NBA 2K14";
   }
 }
 
@@ -1549,6 +1625,15 @@ function setupEventListeners() {
   }
   $("syncTeamColorsBtn").addEventListener("click", () => syncJerseyWithTeamColors(true));
   $("saveTeamDesignBtn").addEventListener("click", saveTeamDesignAssets);
+  $("importTeamArtBtn").addEventListener("click", importTeamArtToGame);
+  const logoDrop = $("logoDrop");
+  logoDrop.addEventListener("dragover", (e) => { e.preventDefault(); logoDrop.style.borderColor = "#38bdf8"; });
+  logoDrop.addEventListener("dragleave", () => { logoDrop.style.borderColor = ""; });
+  logoDrop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    logoDrop.style.borderColor = "";
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) handleLogoUpload(e.dataTransfer.files[0]);
+  });
 
   // Import Tab listeners
   document.querySelectorAll(".mode-card").forEach((card) => {

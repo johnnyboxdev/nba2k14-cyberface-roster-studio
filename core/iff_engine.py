@@ -77,11 +77,15 @@ class CyberfaceIff:
                 "cmp_sz": cmp_sz,
                 "unk": unk,
             })
-            if ctype == 6 and raw_bytes[foff : foff + 4] == b"ZLIB":
+            if raw_bytes[foff : foff + 4] == b"ZLIB":
                 zdec, zcmp, zkind = struct.unpack(">III", raw_bytes[foff + 4 : foff + 16])
+                self.sections_meta[-1]["is_zlib"] = True
+                self.sections_meta[-1]["zkind"] = zkind
                 stream = raw_bytes[foff + 16 : foff + zcmp]
                 self.sections_raw.append(zlib.decompress(stream))
             else:
+                self.sections_meta[-1]["is_zlib"] = False
+                self.sections_meta[-1]["zkind"] = ctype
                 self.sections_raw.append(raw_bytes[foff : foff + cmp_sz])
 
         # Footer (reflection / shader metadata after last section)
@@ -270,10 +274,11 @@ class CyberfaceIff:
 
         for idx, meta in enumerate(self.sections_meta):
             if idx == 1:
-                if meta["ctype"] == 6:
+                if meta.get("is_zlib", meta["ctype"] in (5, 6)):
                     zstream = zlib.compress(new_sec1_bytes, level=9)
                     new_cmp = 16 + len(zstream)
-                    zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_cmp, 6)
+                    zkind = int(meta.get("zkind", meta["ctype"] or 6))
+                    zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_cmp, zkind)
                     blk = zheader + zstream
                 else:
                     blk = new_sec1_bytes
