@@ -117,40 +117,37 @@ class CyberfaceIff:
     def from_file(cls, path: str | Path) -> "CyberfaceIff":
         return cls(Path(path).read_bytes())
 
-    def _parse_textures(self, raw_bytes: bytes, start_off: int) -> list[IffTexture]:
+    def _extract_valid_txtrs(self, candidates: list[tuple[int, int, int]]) -> list[IffTexture]:
         sec0 = self.sections_raw[0]
-        raw_txtrs: list[tuple[int, int, int]] = []
-        pos = start_off
-        while pos + 12 <= self.hdr_sz:
-            nh, th, cnt = struct.unpack("<3I", raw_bytes[pos : pos + 12])
-            pos += 12
-            if pos + cnt * 4 > self.hdr_sz:
-                break
-            ptrs = struct.unpack(f"<{cnt}I", raw_bytes[pos : pos + cnt * 4])
-            pos += cnt * 4
-            if th == TYPE_TXTR and len(ptrs) >= 2:
-                raw_txtrs.append((nh, ptrs[0], ptrs[1]))
-
-        raw_txtrs.sort(key=lambda t: t[2])
-        textures: list[IffTexture] = []
-        for idx, (nh, hoff, doff) in enumerate(raw_txtrs):
+        valid: list[tuple[int, int, int, bytes, int, int]] = []
+        seen_doff: set[int] = set()
+        for nh, hoff, doff in sorted(candidates, key=lambda t: t[2]):
+            if doff in seen_doff or doff >= len(self.vram):
+                continue
+            if hoff + 108 > len(sec0):
+                continue
             hdr = sec0[hoff : hoff + 0xF0]
             fourcc = hdr[8:12]
             if fourcc not in (b"DXT1", b"DXT5", b"DXT3"):
                 fourcc = hdr[28:32]
+            if fourcc not in (b"DXT1", b"DXT5", b"DXT3"):
+                continue
             w, h = struct.unpack("<HH", hdr[104:108])
+            seen_doff.add(doff)
+            valid.append((nh, hoff, doff, fourcc, w, h))
+
+        textures: list[IffTexture] = []
+        for idx, (nh, hoff, doff, fourcc, w, h) in enumerate(valid):
+            next_off = valid[idx + 1][2] if idx + 1 < len(valid) else len(self.vram)
+            span = next_off - doff
             if w not in (64, 128, 256, 512, 1024, 2048) or h not in (64, 128, 256, 512, 1024, 2048):
-                # Fallback from byte span
-                next_off = raw_txtrs[idx + 1][2] if idx + 1 < len(raw_txtrs) else len(self.vram)
-                span = next_off - doff
                 w = h = 256 if span < 100000 else 512
-            next_off = raw_txtrs[idx + 1][2] if idx + 1 < len(raw_txtrs) else len(self.vram)
             textures.append(
                 IffTexture(
                     name_hash=nh,
                     hdr_off=hoff,
                     vram_off=doff,
-                    byte_len=next_off - doff,
+                    byte_len=span,
                     width=w,
                     height=h,
                     fourcc=fourcc,
@@ -158,6 +155,43 @@ class CyberfaceIff:
                 )
             )
         return textures
+
+    def _parse_textures(self, raw_bytes: bytes, start_off: int) -> list[IffTexture]:
+        # Primary pass: structured walk from resource directory offset
+        raw_txtrs: list[tuple[int, int, int]] = []
+        pos = start_off
+        while pos + 12 <= self.hdr_sz:
+            nh, th, cnt = struct.unpack("<3I", raw_bytes[pos : pos + 12])
+            pos += 12
+            if cnt > 16 or pos + cnt * 4 > self.hdr_sz:
+                break
+            ptrs = struct.unpack(f"<{cnt}I", raw_bytes[pos : pos + cnt * 4])
+            pos += cnt * 4
+            if th == TYPE_TXTR and len(ptrs) >= 2:
+                raw_txtrs.append((nh, ptrs[0], ptrs[1]))
+
+        textures = self._extract_valid_txtrs(raw_txtrs)
+        if len(textures) >= 2:
+            return textures
+
+        # Fallback pass: scan header for TXTR (0x5C369069) signatures (handles 3-section / alternate-layout IFFs)
+        sig = struct.pack("<I", TYPE_TXTR)
+        scan_txtrs: list[tuple[int, int, int]] = []
+        scan_pos = 32
+        while True:
+            idx = raw_bytes.find(sig, scan_pos, self.hdr_sz)
+            if idx == -1:
+                break
+            scan_pos = idx + 4
+            if idx < 4 or idx + 16 > self.hdr_sz:
+                continue
+            nh = struct.unpack("<I", raw_bytes[idx - 4 : idx])[0]
+            cnt = struct.unpack("<I", raw_bytes[idx + 4 : idx + 8])[0]
+            if 2 <= cnt <= 4 and idx + 8 + cnt * 4 <= self.hdr_sz:
+                ptrs = struct.unpack(f"<{cnt}I", raw_bytes[idx + 8 : idx + 8 + cnt * 4])
+                scan_txtrs.append((nh, ptrs[0], ptrs[1]))
+
+        return self._extract_valid_txtrs(scan_txtrs)
 
     def _classify_textures(self) -> None:
         """Identify face_diffuse, face_normal, body_arms, and face_ao dynamically."""
@@ -231,31 +265,31 @@ class CyberfaceIff:
         new_sec1_bytes = bytes(new_sec1)
 
         header = bytearray(self.original_bytes[: self.hdr_sz])
-        # Keep Section 0 verbatim (we don't modify Section 0 shaders/headers)
-        s0 = self.sections_meta[0]
-        s0_block = self.original_bytes[s0["foff"] : s0["foff"] + s0["cmp_sz"]]
+        blocks: list[bytes] = []
+        cursor = self.hdr_sz
 
-        # Re-pack Section 1
-        s1 = self.sections_meta[1]
-        new_s1_foff = self.hdr_sz + len(s0_block)
-        if s1["ctype"] == 6:
-            zstream = zlib.compress(new_sec1_bytes, level=6)
-            new_s1_cmp = 16 + len(zstream)
-            zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_s1_cmp, 6)
-            s1_block = zheader + zstream
-        else:
-            s1_block = new_sec1_bytes
-            new_s1_cmp = len(s1_block)
+        for idx, meta in enumerate(self.sections_meta):
+            if idx == 1:
+                if meta["ctype"] == 6:
+                    zstream = zlib.compress(new_sec1_bytes, level=6)
+                    new_cmp = 16 + len(zstream)
+                    zheader = b"ZLIB" + struct.pack(">III", len(new_sec1_bytes), new_cmp, 6)
+                    blk = zheader + zstream
+                else:
+                    blk = new_sec1_bytes
+                    new_cmp = len(blk)
+            else:
+                blk = self.original_bytes[meta["foff"] : meta["foff"] + meta["cmp_sz"]]
+                new_cmp = len(blk)
 
-        # Update Section 1 descriptor (foff at +20, cmp_sz at +24)
-        s1_hdr_pos = s1["hdr_pos"]
-        struct.pack_into("<II", header, s1_hdr_pos + 20, new_s1_foff, new_s1_cmp)
+            struct.pack_into("<II", header, meta["hdr_pos"] + 20, cursor, new_cmp)
+            blocks.append(blk)
+            cursor += new_cmp
 
         # Update big-endian tail offset at Header[8:12]
-        new_tail_off = new_s1_foff + new_s1_cmp
-        struct.pack_into(">I", header, 8, new_tail_off)
+        struct.pack_into(">I", header, 8, cursor)
 
-        return bytes(header) + s0_block + s1_block + self.tail_bytes
+        return bytes(header) + b"".join(blocks) + self.tail_bytes
 
     def save(self, out_path: str | Path) -> Path:
         p = Path(out_path)
