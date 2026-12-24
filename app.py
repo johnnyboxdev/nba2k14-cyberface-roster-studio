@@ -165,6 +165,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
         "teams": [],
         "custom_players": [],
         "all_players": [],
+        "audio_names": [],
     }
     cf_to_player_name: dict[int, str] = {}
     if ros_path.exists() and ros_path.is_file():
@@ -182,6 +183,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
                 "teams": rf.list_teams(),
                 "custom_players": rf.list_custom_players(),
                 "all_players": all_pl,
+                "audio_names": rf.list_audio_names(),
                 "next_blank_pid": rf.find_next_blank_player_slot(),
             }
         except Exception as exc:
@@ -419,6 +421,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     pos2=int(player_cfg.get("pos2", 2)),
                     hand=int(player_cfg.get("hand", 1)),
                     dunk_hand=int(player_cfg["dunk_hand"]) if player_cfg.get("dunk_hand") not in (None, "") else None,
+                    audio_id=int(player_cfg["audio_id"]) if player_cfg.get("audio_id") not in (None, "") else None,
                     skin_tone=int(player_cfg.get("skin_tone", gen["recommended_skin_tone"])),
                     body_type=int(player_cfg.get("body_type", 2)),
                     muscle_tone=int(player_cfg.get("muscle_tone", 1)),

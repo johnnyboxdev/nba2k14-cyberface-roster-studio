@@ -516,6 +516,7 @@ class RosterFile:
         body_type = self.bb.read_bits(cur + 121 * 8 + 4, 2)
         muscle_tone = self.bb.read_bits(cur + 121 * 8 + 6, 1)
         skin_tone = self.bb.read_bits(cur + 121 * 8 + 7, 3)
+        audio_id = self.bb.read_bits(cur + 292 * 8 + 7, 16)
         ratings = {}
         for i, (key, _, _) in enumerate(RATING_FIELDS):
             raw_v = self.bb.read_bits(cur + (323 + i) * 8 + 4, 8)
@@ -533,6 +534,7 @@ class RosterFile:
             "team_id": tid1 if is_fa1 == 266 else -1,
             "portrait_id": por,
             "cf_id": cf_id,
+            "audio_id": audio_id,
             "generic_face": bool(generic_face),
             "birth_year": yr,
             "birth_month": mo,
@@ -597,6 +599,39 @@ class RosterFile:
         p["shot_signature"] = shot_sig
         p["active_dunks_count"] = sum(1 for d in dunks if d > 0)
         return p
+
+    def list_audio_names(self) -> list[dict[str, Any]]:
+        """Return deduplicated catalog of all voiced NBA 2K14 announcer AudioIDs (+292B+7b) in this .ROS."""
+        by_aid: dict[int, dict[str, Any]] = {}
+        for pid in range(NUM_PLAYERS):
+            if 966 <= pid <= 1383:
+                continue
+            cur = self._player_base(pid)
+            aud = self.bb.read_bits(cur + 292 * 8 + 7, 16)
+            if aud in (0, 65535) or aud in by_aid:
+                continue
+            ln = self.read_utf16(self.bb.read_bits(cur - 26 * 8, 16))
+            fn = self.read_utf16(self.bb.read_bits(cur - 22 * 8, 16))
+            if not (fn or ln) or ln.startswith("****") or fn.startswith("****"):
+                continue
+            by_aid[aud] = {
+                "audio_id": aud,
+                "first_name": fn,
+                "last_name": ln,
+                "name": f"{fn} {ln}".strip(),
+                "label": f"{ln} — {fn} {ln}".strip() if ln else fn,
+            }
+        items = sorted(by_aid.values(), key=lambda x: (x["last_name"].lower(), x["first_name"].lower()))
+        return [
+            {
+                "audio_id": 65535,
+                "first_name": "",
+                "last_name": "None",
+                "name": "None / Silent (Jersey # Only)",
+                "label": "🔇 None / Silent (Jersey # & Position Only — No 'Kobe')",
+            },
+            *items,
+        ]
 
     def list_all_players(self) -> list[dict[str, Any]]:
         """Return compact searchable catalog of all non-blank players in the .ROS file."""
@@ -1141,6 +1176,7 @@ class RosterFile:
         pos2: int,
         hand: int = 1,  # 0=Left, 1=Right
         dunk_hand: int | None = None,  # 0=Left, 1=Right, 2=Either (defaults to hand)
+        audio_id: int | None = None,  # Announcer voice ID (+292B+7b); 65535=Silent/Jersey # only
         skin_tone: int,
         body_type: int,
         muscle_tone: int,
@@ -1174,10 +1210,11 @@ class RosterFile:
         pid = self.find_next_blank_player_slot() if target_pid is None else target_pid
 
         cur = self._player_base(pid)
-        # Preserve this slot's own dedicated 16-char Name Bank offsets!
+        # Preserve this slot's own dedicated 16-char Name Bank offsets & unique ASA_ID!
         ln_co = self.bb.read_bits(cur - 26 * 8, 16)
         fn_co = self.bb.read_bits(cur - 22 * 8, 16)
         nk_co = self.bb.read_bits(cur - 18 * 8, 16)
+        orig_asa_id = self.bb.read_bits(cur + 271 * 8 + 1, 16)
 
         if is_new:
             # Clone clean active NBA player template (animations, valid flags, tendencies, shoes, contracts).
@@ -1188,15 +1225,22 @@ class RosterFile:
             src_start = self._player_base(template_pid) - 28 * 8
             dst_start = cur - 28 * 8
             self.bb.copy_bits(src_start, dst_start, P_STRIDE - 32)
-            # Restore this slot's own dedicated Name Bank pointers!
+            # Restore this slot's own dedicated Name Bank pointers & unique ASA_ID!
             self.bb.write_bits(cur - 26 * 8, 16, ln_co)
             self.bb.write_bits(cur - 22 * 8, 16, fn_co)
             self.bb.write_bits(cur - 18 * 8, 16, nk_co)
+            self.bb.write_bits(cur + 271 * 8 + 1, 16, orig_asa_id)
 
         # Always guarantee THIS player's -32B Record Header (0x0103, pid) AND SelfID (+296B+7b == pid)
         self.bb.write_bits(cur - 32 * 8, 16, 0x0103)
         self.bb.write_bits(cur - 30 * 8, 16, pid)
         self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
+
+        # Announcer / Commentary Voice AudioID (+292B+7b): never leave new players stuck on Kobe (195)
+        if audio_id is not None:
+            self.bb.write_bits(cur + 292 * 8 + 7, 16, max(0, min(65535, int(audio_id))))
+        elif is_new:
+            self.bb.write_bits(cur + 292 * 8 + 7, 16, 65535)
 
         # Selective Animation & Hot Zone DNA copying (mix-and-match from any real NBA player!)
         if anim_shooting_pid is not None and anim_shooting_pid >= 0:

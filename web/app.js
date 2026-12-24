@@ -543,6 +543,8 @@ async function loadExistingCustomPlayer() {
     $("muscleToneSelect").value = String(p.muscle_tone ?? 1);
     if ($("handSelect")) $("handSelect").value = String(p.hand ?? 1);
     if ($("dunkHandSelect")) $("dunkHandSelect").value = String(p.dunk_hand ?? (p.hand ?? 1));
+    if ($("audioNameFilter")) $("audioNameFilter").value = "";
+    renderAudioNamesDropdown("", p.audio_id != null ? p.audio_id : 65535);
     $("birthYearInput").value = p.birth_year || 1994;
     $("birthMonthInput").value = p.birth_month || 6;
     $("birthDayInput").value = p.birth_day || 15;
@@ -640,6 +642,7 @@ async function scanFolders() {
         opt.textContent = `Update Existing Custom Player: ${cp.name} (PID ${cp.pid}, CF #${cp.cf_id})`;
         pidSel.appendChild(opt);
       }
+      renderAudioNamesDropdown($("audioNameFilter") ? $("audioNameFilter").value : "");
       populateTeamsDropdown();
       populateTeamStudioDropdown();
     }
@@ -649,6 +652,43 @@ async function scanFolders() {
   } finally {
     $("scanBtn").disabled = false;
     $("scanBtn").textContent = "Scan Game & Roster";
+  }
+}
+
+function renderAudioNamesDropdown(query = "", forceSelectId = null) {
+  const sel = $("audioIdSelect");
+  if (!sel) return;
+  const all = state.scan?.roster?.audio_names || [
+    { audio_id: 65535, name: "None / Silent (Jersey # Only)", label: "🔇 None / Silent (Jersey # & Position Only — No 'Kobe')" },
+  ];
+  const prevVal = forceSelectId !== null ? String(forceSelectId) : sel.value || "65535";
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter((a) =>
+        (a.label || "").toLowerCase().includes(q) ||
+        (a.name || "").toLowerCase().includes(q) ||
+        String(a.audio_id).includes(q)
+      )
+    : all;
+
+  if (!filtered.length) {
+    sel.innerHTML = `<option value="65535">No announcer name matched "${query}" (falls back to Silent)</option>`;
+    return;
+  }
+
+  sel.innerHTML = filtered.map((a) => {
+    const suffix = a.audio_id === 65535 ? "" : ` (#${a.audio_id})`;
+    return `<option value="${a.audio_id}">${a.label}${suffix}</option>`;
+  }).join("");
+
+  if (prevVal && filtered.some((a) => String(a.audio_id) === prevVal)) {
+    sel.value = prevVal;
+  } else if (forceSelectId !== null && forceSelectId !== 65535 && forceSelectId !== 0) {
+    const opt = document.createElement("option");
+    opt.value = String(forceSelectId);
+    opt.textContent = `Custom Audio ID #${forceSelectId}`;
+    sel.prepend(opt);
+    sel.value = String(forceSelectId);
   }
 }
 
@@ -1536,8 +1576,11 @@ function refreshImportSummary() {
   const sigSummary = sigNames.length ? sigNames.join(", ") : "None";
 
   const handText = $("handSelect")?.value === "0" ? "Left-Handed" : "Right-Handed";
+  const audioOpt = $("audioIdSelect")?.selectedOptions?.[0];
+  const audioLabel = audioOpt ? audioOpt.textContent : "Silent (Jersey # Only)";
   const rows = [
     ["Player", `${name} (#${$("jerseyInput").value}, ${pos1}, ${hFt}'${hIn}", ${w} lbs, ${handText})`],
+    ["Announcer Voice", audioLabel],
     ["Estimated OVR", `${$("estOvr").textContent} (42 ratings + 58 tendencies)`],
     [`Badges (${sigNames.length}/5)`, sigSummary],
     ["Signature Animations", animSummary],
@@ -1581,6 +1624,7 @@ async function runImport() {
         pos2: parseInt($("pos2Select").value, 10),
         hand: parseInt($("handSelect")?.value ?? "1", 10),
         dunk_hand: parseInt($("dunkHandSelect")?.value ?? "1", 10),
+        audio_id: parseInt($("audioIdSelect")?.value ?? "65535", 10),
         height_ft: parseInt($("heightFtInput").value, 10),
         height_in: parseInt($("heightInInput").value, 10),
         weight_lbs: parseFloat($("weightInput").value || "195"),
@@ -1707,6 +1751,8 @@ function resetPlayerForm(goToFaceTab = true) {
   $("skinToneSelect").value = "3";
   if ($("handSelect")) $("handSelect").value = "1";
   if ($("dunkHandSelect")) $("dunkHandSelect").value = "1";
+  if ($("audioNameFilter")) $("audioNameFilter").value = "";
+  renderAudioNamesDropdown("", 65535);
   state.selectedDnaPlayer = null;
   if ($("dnaSearchInput")) $("dnaSearchInput").value = "";
   if ($("dnaSearchResults")) $("dnaSearchResults").style.display = "none";
@@ -1975,6 +2021,15 @@ function setupEventListeners() {
       }
       refreshImportSummary();
     });
+  }
+  if ($("audioNameFilter")) {
+    $("audioNameFilter").addEventListener("input", (e) => {
+      renderAudioNamesDropdown(e.target.value);
+      refreshImportSummary();
+    });
+  }
+  if ($("audioIdSelect")) {
+    $("audioIdSelect").addEventListener("change", refreshImportSummary);
   }
   for (const id of ["customTeamCity", "customTeamName", "customTeamAbbr", "firstNameInput", "lastNameInput", "jerseyInput", "pos1Select", "heightFtInput", "heightInInput", "weightInput"]) {
     $(id).addEventListener("input", refreshImportSummary);
