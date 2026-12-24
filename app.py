@@ -64,18 +64,31 @@ RECOMMENDED_BASES = [
 ]
 
 STAR_ANIMATION_SHORTCUTS = [
-    {"label": "Kobe Bryant", "query": "Kobe Bryant", "note": "Iconic fadeaway, smooth jumper & athletic dunks"},
-    {"label": "Michael Jordan", "query": "Michael Jordan", "note": "Classic GOAT jumper, fadeaway & acrobatic dunks"},
-    {"label": "Stephen Curry", "query": "Stephen Curry", "note": "Quick-release 3PT jumper & silky handles"},
-    {"label": "LeBron James", "query": "LeBron James", "note": "Power tomahawk dunks & explosive drives"},
-    {"label": "Kyrie Irving", "query": "Kyrie Irving", "note": "Elite dribble combos & acrobatic layups"},
-    {"label": "Derrick Rose", "query": "Derrick Rose", "note": "Explosive speed dribble, cradle dunks & floaters"},
-    {"label": "Vince Carter", "query": "Vince Carter", "note": "360 windmills & best dunk packages in 2K14"},
-    {"label": "Kevin Durant", "query": "Kevin Durant", "note": "High-release smooth jumper & long-stride drives"},
-    {"label": "Ray Allen", "query": "Ray Allen", "note": "Pure textbook catch-and-shoot jumpshot"},
-    {"label": "Dirk Nowitzki", "query": "Dirk Nowitzki", "note": "Unblockable one-legged post fadeaway"},
-    {"label": "Chris Paul", "query": "Chris Paul", "note": "Crisp PG handles, hesitation & mid-range pull-up"},
-    {"label": "Dwight Howard", "query": "Dwight Howard", "note": "Dominant standing & contact big-man dunks"},
+    {"label": "Kobe Bryant", "query": "Kobe Bryant", "group": "star", "note": "Iconic fadeaway, smooth jumper & athletic dunks"},
+    {"label": "Michael Jordan", "query": "Michael Jordan", "group": "star", "note": "Classic GOAT jumper, fadeaway & acrobatic dunks"},
+    {"label": "Stephen Curry", "query": "Stephen Curry", "group": "star", "note": "Quick-release 3PT jumper & silky handles"},
+    {"label": "LeBron James", "query": "LeBron James", "group": "star", "note": "Power tomahawk dunks & explosive drives"},
+    {"label": "Kyrie Irving", "query": "Kyrie Irving", "group": "star", "note": "Elite dribble combos & acrobatic layups"},
+    {"label": "Derrick Rose", "query": "Derrick Rose", "group": "star", "note": "Explosive speed dribble, cradle dunks & floaters"},
+    {"label": "Vince Carter", "query": "Vince Carter", "group": "star", "note": "360 windmills & best dunk packages in 2K14"},
+    {"label": "Kevin Durant", "query": "Kevin Durant", "group": "star", "note": "High-release smooth jumper & long-stride drives"},
+    {"label": "Ray Allen", "query": "Ray Allen", "group": "star", "note": "Pure textbook catch-and-shoot jumpshot"},
+    {"label": "Dirk Nowitzki", "query": "Dirk Nowitzki", "group": "star", "note": "Unblockable one-legged post fadeaway"},
+    {"label": "Chris Paul", "query": "Chris Paul", "group": "star", "note": "Crisp PG handles, hesitation & mid-range pull-up"},
+    {"label": "Dwight Howard", "query": "Dwight Howard", "group": "star", "note": "Dominant standing & contact big-man dunks"},
+    # Unique Role Players & Unorthodox Signature Forms
+    {"label": "Joakim Noah", "query": "Joakim Noah", "group": "unique", "note": "Tornado side-spin push jumper & free throw"},
+    {"label": "Matt Bonner", "query": "Matt Bonner", "group": "unique", "note": "Red Mamba high-arc shoulder catapult set-shot"},
+    {"label": "Shawn Marion", "query": "Shawn Marion", "group": "unique", "note": "The Matrix iconic chest-flick push jumper"},
+    {"label": "Chuck Hayes", "query": "Chuck Hayes", "group": "unique", "note": "Famous pump-fake hitch-pause free throw"},
+    {"label": "Kevin Martin", "query": "Kevin Martin", "group": "unique", "note": "Wild cross-body side-sling release"},
+    {"label": "Michael Kidd-Gilchrist", "query": "Michael Kidd-Gilchrist", "group": "unique", "note": "Notorious twisted-elbow hitch jumpshot"},
+    {"label": "Jamal Crawford", "query": "Jamal Crawford", "group": "unique", "note": "Signature shake-and-bake hop crossover & layups"},
+    {"label": "Manu Ginobili", "query": "Manu Ginobili", "group": "unique", "note": "Crafty Euro-step layups & lefty drives"},
+    {"label": "Rajon Rondo", "query": "Rajon Rondo", "group": "unique", "note": "Behind-the-back fake layup & slick PG moves"},
+    {"label": "Lance Stephenson", "query": "Lance Stephenson", "group": "unique", "note": "Streetball iso handles & physical bully drives"},
+    {"label": "Bill Cartwright", "query": "Bill Cartwright", "group": "unique", "note": "Classic over-the-head crane shot & free throw"},
+    {"label": "Carlos Boozer", "query": "Carlos Boozer", "group": "unique", "note": "Behind-the-head catapult jumper & post moves"},
 ]
 
 

@@ -315,7 +315,8 @@ function buildStarAnimShortcutsUI() {
     const btn = document.createElement("button");
     btn.className = "star-pill";
     btn.type = "button";
-    btn.innerHTML = `<strong>${star.label}</strong><small>${star.note}</small>`;
+    const tag = star.group === "unique" ? ` <span class="badge" style="font-size:10px; padding:1px 5px; margin-left:4px;">🎭 Unique</span>` : "";
+    btn.innerHTML = `<strong>${star.label}${tag}</strong><small>${star.note}</small>`;
     btn.addEventListener("click", () => applyStarAnimationShortcut(star.query, star.label));
     grid.appendChild(btn);
   }
