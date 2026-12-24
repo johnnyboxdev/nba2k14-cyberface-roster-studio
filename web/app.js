@@ -605,14 +605,19 @@ function populateTeamsDropdown() {
     filtered = teams.filter((t) => t.category === "Euroleague" || t.category === "Special" || t.category === "Classic");
   }
 
+  const prevTeamVal = sel.value;
   sel.innerHTML = filtered.map((t) => {
     return `<option value="${t.tid}" data-c1="${t.color1}" data-c2="${t.color2}">[${t.category}] ${t.label} (${t.abbr}) — ${t.player_count} players</option>`;
   }).join("");
 
-  const first = filtered[0];
-  if (first && mode === "custom_team") {
-    $("customTeamColor1").value = first.color1 || "#1c3e56";
-    $("customTeamColor2").value = first.color2 || "#fcb654";
+  if (prevTeamVal && filtered.some((t) => String(t.tid) === prevTeamVal)) {
+    sel.value = prevTeamVal;
+  }
+
+  const chosen = filtered.find((t) => String(t.tid) === sel.value) || filtered[0];
+  if (chosen && mode === "custom_team") {
+    $("customTeamColor1").value = chosen.color1 || "#1c3e56";
+    $("customTeamColor2").value = chosen.color2 || "#fcb654";
   }
   refreshImportSummary();
 }
@@ -1490,8 +1495,13 @@ async function runImport() {
       <ol style="margin:6px 0 0 18px; padding:0;">
         ${data.next_steps.map((s) => `<li>${s}</li>`).join("")}
       </ol>
+      <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
+        <button type="button" id="nextPlayerAfterImportBtn" class="btn btn-primary">➕ Create Another Player (Reset Form)</button>
+      </div>
     `;
     resBox.style.display = "block";
+    const nextBtn = $("nextPlayerAfterImportBtn");
+    if (nextBtn) nextBtn.addEventListener("click", () => resetPlayerForm(true));
     showToast("Imported into NBA 2K14!");
     await scanFolders();
   } catch (err) {
@@ -1502,6 +1512,96 @@ async function runImport() {
     btn.disabled = false;
     btn.textContent = "🏀 IMPORT PLAYER & CYBERFACE TO NBA 2K14";
   }
+}
+
+function resetPlayerForm(goToFaceTab = true) {
+  // 1. Clear Tab 1 photos & previews
+  state.frontPhotoDataUrl = null;
+  state.frontImgObj = null;
+  state.sidePhotoDataUrl = null;
+  if ($("frontPhotoInput")) $("frontPhotoInput").value = "";
+  if ($("sidePhotoInput")) $("sidePhotoInput").value = "";
+  if ($("frontThumb")) { $("frontThumb").src = ""; $("frontThumb").style.display = "none"; }
+  if ($("frontDropInner")) $("frontDropInner").style.display = "";
+  if ($("sideThumb")) { $("sideThumb").src = ""; $("sideThumb").style.display = "none"; }
+  if ($("sideDropInner")) $("sideDropInner").style.display = "";
+  if ($("sideControlsBox")) $("sideControlsBox").style.display = "none";
+  if ($("fullUvModeCheck")) $("fullUvModeCheck").checked = false;
+
+  // Reset alignment & tone sliders
+  const sliderDefaults = [
+    ["frontScaleX", "valFrontScaleX", "1.00", "1.00"],
+    ["frontScaleY", "valFrontScaleY", "1.00", "1.00"],
+    ["frontOffX", "valFrontOffX", "0", "0"],
+    ["frontOffY", "valFrontOffY", "0", "0"],
+    ["frontRot", "valFrontRot", "0", "0°"],
+    ["warmth", "valWarmth", "0", "0.00"],
+    ["brightness", "valBrightness", "1.00", "1.00"],
+    ["contrast", "valContrast", "1.02", "1.02"],
+    ["sideScale", "valSideScale", "1.00", "1.00"],
+    ["sideBlend", "valSideBlend", "0.50", "50%"],
+    ["sideOffX", "valSideOffX", "0", "0"],
+    ["sideOffY", "valSideOffY", "0", "0"],
+  ];
+  for (const [id, valId, val, label] of sliderDefaults) {
+    if ($(id)) $(id).value = val;
+    if ($(valId)) $(valId).textContent = label;
+  }
+
+  // Clear generated face preview boxes
+  if ($("generatedDiffuseImg")) { $("generatedDiffuseImg").src = ""; $("generatedDiffuseImg").style.display = "none"; }
+  const diffPh = $("diffusePreviewBox")?.querySelector(".placeholder-text");
+  if (diffPh) diffPh.style.display = "";
+  if ($("generatedNormalImg")) { $("generatedNormalImg").src = ""; $("generatedNormalImg").style.display = "none"; }
+  if ($("normalEmpty")) $("normalEmpty").style.display = "";
+  if ($("generatedBodyImg")) { $("generatedBodyImg").src = ""; $("generatedBodyImg").style.display = "none"; }
+  if ($("bodyEmpty")) $("bodyEmpty").style.display = "";
+  if ($("skinToneBadge")) $("skinToneBadge").textContent = "Auto Skin Tone: —";
+  drawAlignCanvas();
+
+  // 2. Reset Tab 2 bio, DNA search, ratings, tendencies & animations
+  $("firstNameInput").value = "";
+  $("lastNameInput").value = "";
+  $("jerseyInput").value = "1";
+  $("pos1Select").value = "1";
+  $("pos2Select").value = "2";
+  $("heightFtInput").value = "6";
+  $("heightInInput").value = "2";
+  $("weightInput").value = "195";
+  $("bodyTypeSelect").value = "1";
+  $("muscleToneSelect").value = "1";
+  $("skinToneSelect").value = "3";
+  state.selectedDnaPlayer = null;
+  if ($("dnaSearchInput")) $("dnaSearchInput").value = "";
+  if ($("dnaSearchResults")) $("dnaSearchResults").style.display = "none";
+  if ($("copyDnaBtn")) $("copyDnaBtn").disabled = true;
+  if ($("dnaSourceBadge")) $("dnaSourceBadge").textContent = "Template: Kobe Bryant";
+  state.animShooting = { pid: null, label: "Default (Kobe Bryant)" };
+  state.animMoves = { pid: null, label: "Default (Kobe Bryant)" };
+  state.animDunks = { pid: null, label: "Default (Kobe Bryant)" };
+  state.animHotZones = { pid: null, label: "Default (Kobe Bryant)" };
+  state.dunkPackages = [4, 12, 16, 13, 35, 25, 3, 23, 42, 36, 24, 34, 39, 47, 41];
+  state.dunksEditedManually = false;
+  renderDunkSlots();
+  applyArchetype("all_around_star");
+  applyTendencyPreset("all_around_star");
+  updateAnimLabels();
+
+  // 3. Reset Tab 4 one-time fields while keeping your selected team & next CF ID
+  $("targetPidSelect").value = "";
+  if ($("loadExistingPlayerBtn")) $("loadExistingPlayerBtn").style.display = "none";
+  $("customTeamCity").value = "";
+  $("customTeamName").value = "";
+  $("customTeamAbbr").value = "";
+  if (state.scan?.next_cf_id) {
+    $("cfIdInput").value = state.scan.next_cf_id;
+    updateCfFilenamePreview();
+  }
+  $("importResultBox").style.display = "none";
+  refreshImportSummary();
+
+  if (goToFaceTab) switchTab("face");
+  showToast(`Ready for a new player (CF #${$("cfIdInput").value})! Upload a photo in Step 1.`);
 }
 
 async function repairRosterFile() {
@@ -1540,6 +1640,7 @@ async function repairRosterFile() {
 function setupEventListeners() {
   $("scanBtn").addEventListener("click", scanFolders);
   $("repairRosBtn").addEventListener("click", repairRosterFile);
+  $("newPlayerBtn").addEventListener("click", () => resetPlayerForm(true));
   $("rosQuickSelect").addEventListener("change", (e) => {
     $("rosPathInput").value = e.target.value;
     scanFolders();
