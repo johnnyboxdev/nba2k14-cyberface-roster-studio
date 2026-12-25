@@ -35,6 +35,12 @@ const state = {
   dragStartY: 0,
   dragOrigOffX: 0,
   dragOrigOffY: 0,
+  // Workspace & Jukebox Studio state
+  activePage: "roster",
+  jukebox: null,
+  jukeboxSlotFilter: "all",
+  jukeboxVaultFilter: "all",
+  jukeboxPendingFile: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -79,6 +85,7 @@ async function init() {
   state.config = await res.json();
 
   $("gameDirInput").value = state.config.defaults.game_dir;
+  if ($("jbGameDirInput")) $("jbGameDirInput").value = state.config.defaults.game_dir;
   $("rosPathInput").value = state.config.defaults.ros_path;
 
   buildRatingsUI();
@@ -93,6 +100,7 @@ async function init() {
   applyGearPreset("clean");
   setupCanvasInteraction();
   setupEventListeners();
+  setupSidebarAndJukeboxListeners();
   drawAlignCanvas();
   loadJerseyControlsToUI();
   drawJerseyCanvas();
@@ -2330,6 +2338,810 @@ function setupEventListeners() {
   }
 
   $("importBtn").addEventListener("click", runImport);
+}
+
+// ============================================================================
+// SIDEBAR WORKSPACE NAVIGATION & JUKEBOX / SOUNDTRACK STUDIO
+// ============================================================================
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function uint8ToBase64(bytes) {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binary);
+}
+
+function encodeAudioBufferToWavBytes(audioBuffer) {
+  const numChannels = 2;
+  const sampleRate = audioBuffer.sampleRate;
+  const length = audioBuffer.length;
+  const ch0 = audioBuffer.getChannelData(0);
+  const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0;
+
+  const dataBytes = length * numChannels * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * 2, true);
+  view.setUint16(32, numChannels * 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    const sL = Math.max(-1, Math.min(1, ch0[i]));
+    const sR = Math.max(-1, Math.min(1, ch1[i]));
+    view.setInt16(offset, sL < 0 ? sL * 0x8000 : sL * 0x7fff, true);
+    view.setInt16(offset + 2, sR < 0 ? sR * 0x8000 : sR * 0x7fff, true);
+    offset += 4;
+  }
+  return new Uint8Array(buffer);
+}
+
+async function decodeAudioFileTo44100StereoWav(file, targetSampleRate = 44100) {
+  const arrBuf = await file.arrayBuffer();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!AudioCtx || !OfflineCtx) return { wavBytes: null, durationSec: null };
+
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+    const durationSec = decoded.duration;
+    const targetFrames = Math.max(1, Math.ceil(durationSec * targetSampleRate));
+    const offline = new OfflineCtx(2, targetFrames, targetSampleRate);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+    const wavBytes = encodeAudioBufferToWavBytes(rendered);
+    return { wavBytes, durationSec };
+  } finally {
+    try { await ctx.close(); } catch (_) {}
+  }
+}
+
+function switchWorkspacePage(pageName) {
+  state.activePage = pageName;
+  document.querySelectorAll(".sidebar-nav-btn[data-page]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.page === pageName);
+  });
+  document.querySelectorAll(".studio-page").forEach((pg) => {
+    pg.classList.toggle("active", pg.id === `page-${pageName}`);
+  });
+
+  // Keep game directory input synced between both workspaces
+  if (pageName === "jukebox") {
+    if ($("gameDirInput") && $("jbGameDirInput") && $("gameDirInput").value.trim()) {
+      $("jbGameDirInput").value = $("gameDirInput").value.trim();
+    }
+    if (!state.jukebox) {
+      scanJukebox();
+    }
+  } else if (pageName === "roster") {
+    if ($("jbGameDirInput") && $("gameDirInput") && $("jbGameDirInput").value.trim()) {
+      $("gameDirInput").value = $("jbGameDirInput").value.trim();
+    }
+  }
+}
+
+function getJukeboxGameDir() {
+  return ($("jbGameDirInput")?.value || $("gameDirInput")?.value || "").trim();
+}
+
+function setJukeboxError(msg) {
+  const box = $("jbErrorBox");
+  if (!box) return;
+  if (!msg) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  box.style.display = "block";
+  box.className = "result-box err";
+  box.innerHTML = `<strong>⚠️ Jukebox Notice:</strong> ${escapeHtml(msg)}`;
+}
+
+async function scanJukebox() {
+  const btn = $("jbScanBtn");
+  const gameDir = getJukeboxGameDir();
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Scanning...";
+  }
+  setJukeboxError("");
+  try {
+    const res = await fetch("/api/jukebox/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_dir: gameDir }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Failed to scan jukeboxmusic.bin.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔄 Scan Jukebox";
+    }
+  }
+}
+
+function applyJukeboxState(data) {
+  state.jukebox = data;
+
+  const pillBin = $("jbPillBin");
+  const pillCounts = $("jbPillCounts");
+  const pillTool = $("jbPillTool");
+  const sidebarBadge = $("sidebarJukeboxBadge");
+  const banner = $("jbToolBanner");
+  const bannerText = $("jbToolBannerText");
+
+  if (!data.found) {
+    if (pillBin) {
+      pillBin.className = "pill pill-err";
+      pillBin.textContent = "jukeboxmusic.bin: Not found";
+    }
+    if (pillCounts) {
+      pillCounts.className = "pill pill-muted";
+      pillCounts.textContent = "0 Active · 0 Hidden";
+    }
+    setJukeboxError(data.error || "jukeboxmusic.bin was not found in your NBA 2K14 folder.");
+  } else {
+    setJukeboxError("");
+    const s = data.summary || {};
+    if (pillBin) {
+      pillBin.className = "pill pill-ok";
+      pillBin.textContent = `jukeboxmusic.bin: ${s.total_slots || 0} slots (${data.bin_size_mb} MB)`;
+    }
+    if (pillCounts) {
+      pillCounts.className = "pill pill-ok";
+      pillCounts.textContent = `${s.active_slots || 0} Active · ${s.custom_slots || 0} Custom · ${s.hidden_slots || 0} Hidden`;
+    }
+    if (sidebarBadge) {
+      sidebarBadge.style.display = "inline-block";
+      sidebarBadge.textContent = `${s.active_slots || 0}/${s.total_slots || 0}`;
+    }
+  }
+
+  const tools = data.tools || {};
+  if (pillTool) {
+    if (tools.has_xwma_encode) {
+      pillTool.className = "pill pill-ok";
+      pillTool.textContent = "xWMAEncode: Ready";
+    } else {
+      pillTool.className = "pill pill-err";
+      pillTool.textContent = "xWMAEncode: Not Installed";
+    }
+  }
+
+  if (banner && bannerText) {
+    banner.style.display = "flex";
+    if (tools.has_xwma_encode) {
+      banner.classList.add("ready");
+      bannerText.innerHTML = `<strong>✅ Full MP3 / WAV → NBA 2K14 xWMA Conversion Ready!</strong> Detected <code>xWMAEncode.exe</code>. You can upload any MP3/WAV/M4A/FLAC song, hide/unhide tracks, and preview songs in-browser.`;
+    } else {
+      banner.classList.remove("ready");
+      bannerText.innerHTML =
+        `<strong>ℹ️ Quick Tip for Custom MP3/WAV Songs:</strong> Hiding, restoring &amp; swapping original 2K14 tracks (and uploading <code>.xwma</code> files) works immediately! ` +
+        `To auto-convert <strong>MP3 / WAV / M4A</strong> files into NBA 2K14's xWMA format, drop Microsoft's <code>xWMAEncode.exe</code> (515 KB from DirectX SDK) using the button on the right (or place it in <code>${escapeHtml(tools.tools_dir || "tools")}</code>).`;
+    }
+  }
+
+  populateJukeboxTargetSlotSelect();
+  renderJukeboxSlots();
+  renderJukeboxVault();
+
+  if (data.patch_note) {
+    showToast(data.patch_note);
+  }
+}
+
+function populateJukeboxTargetSlotSelect() {
+  const sel = $("jbUploadTargetSlot");
+  if (!sel) return;
+  const prev = sel.value;
+  const slots = state.jukebox?.slots || [];
+  sel.innerHTML = `<option value="">Store in Song Vault only (assign to a slot later)</option>`;
+  for (const s of slots) {
+    const tag = s.is_hidden ? " [HIDDEN]" : (s.status === "custom" ? " [CUSTOM]" : "");
+    const opt = document.createElement("option");
+    opt.value = String(s.slot_idx);
+    opt.textContent = `Immediately assign → Slot #${s.slot_number}: ${s.title} (max ${formatDuration(s.max_duration_sec)})${tag}`;
+    sel.appendChild(opt);
+  }
+  if (prev) sel.value = prev;
+}
+
+function renderJukeboxSlots() {
+  const list = $("jbSlotList");
+  if (!list) return;
+  const slots = state.jukebox?.slots || [];
+  const vault = state.jukebox?.vault || [];
+  if (!slots.length) {
+    list.innerHTML = `<p class="hint">No soundtrack slots loaded yet. Verify your NBA 2K14 folder and click <strong>🔄 Scan Jukebox</strong>.</p>`;
+    return;
+  }
+
+  const filter = state.jukeboxSlotFilter || "all";
+  const q = ($("jbSlotSearch")?.value || "").trim().toLowerCase();
+
+  const filtered = slots.filter((s) => {
+    if (filter === "active" && s.is_hidden) return false;
+    if (filter === "custom" && s.status !== "custom") return false;
+    if (filter === "hidden" && !s.is_hidden) return false;
+    if (q) {
+      const hay = `#${s.slot_number} ${s.title} ${s.artist} ${s.original_title} ${s.original_artist}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = `<p class="hint">No slots match your current filter.</p>`;
+    return;
+  }
+
+  list.innerHTML = "";
+  for (const s of filtered) {
+    const row = document.createElement("div");
+    row.className = `jb-slot-row ${s.is_hidden ? "is-hidden" : (s.status === "custom" ? "is-custom" : (s.status === "swapped" ? "is-swapped" : ""))}`;
+
+    const badgeClass =
+      s.is_hidden ? "jb-status-hidden"
+      : s.status === "custom" ? "jb-status-custom"
+      : s.status === "swapped" ? "jb-status-swapped"
+      : "jb-status-original";
+    const badgeLabel =
+      s.is_hidden ? "Hidden (Skipped)"
+      : s.status === "custom" ? "Custom"
+      : s.status === "swapped" ? "Swapped"
+      : "Original";
+
+    const durText = s.is_hidden
+      ? `Muted · Slot capacity ${formatDuration(s.max_duration_sec)}`
+      : `${formatDuration(s.active_duration_sec)} / ${formatDuration(s.max_duration_sec)} max`;
+
+    const origNote = (s.status !== "original" && s.original_title)
+      ? `<span>Orig: ${escapeHtml(s.original_title)}</span>`
+      : "";
+
+    // Build Swap dropdown options from Vault
+    let swapOptions = `<option value="">⇄ Swap with song from Vault...</option>`;
+    const customItems = vault.filter((v) => v.source === "custom");
+    const hiddenOrigItems = vault.filter((v) => v.is_hidden_original);
+    const otherOrigItems = vault.filter((v) => v.source === "original" && !v.is_hidden_original);
+
+    const fmtOpt = (v) => {
+      const fits = !v.duration_sec || !s.max_duration_sec || v.duration_sec <= s.max_duration_sec + 0.5;
+      const fitIcon = fits ? "✓" : "✂";
+      return `<option value="${escapeHtml(v.id)}">${fitIcon} ${escapeHtml(v.title)} — ${escapeHtml(v.artist)} (${formatDuration(v.duration_sec)})</option>`;
+    };
+    if (customItems.length) {
+      swapOptions += `<optgroup label="⭐ Your Custom Songs">${customItems.map(fmtOpt).join("")}</optgroup>`;
+    }
+    if (hiddenOrigItems.length) {
+      swapOptions += `<optgroup label="🙈 Hidden 2K14 Originals">${hiddenOrigItems.map(fmtOpt).join("")}</optgroup>`;
+    }
+    if (otherOrigItems.length) {
+      swapOptions += `<optgroup label="📀 Original 2K14 Tracks">${otherOrigItems.map(fmtOpt).join("")}</optgroup>`;
+    }
+
+    row.innerHTML = `
+      <div class="jb-slot-top">
+        <div class="jb-slot-num">#${s.slot_number}</div>
+        <div class="jb-track-meta">
+          <div class="jb-track-title">${escapeHtml(s.is_hidden ? `${s.original_title} (Hidden)` : s.title)}</div>
+          <div class="jb-track-sub">
+            <span>${escapeHtml(s.is_hidden ? s.original_artist : s.artist)}</span>
+            <span>·</span>
+            <span>${durText}</span>
+            ${origNote ? `<span>·</span>${origNote}` : ""}
+          </div>
+        </div>
+        <span class="jb-status-badge ${badgeClass}">${badgeLabel}</span>
+      </div>
+      <div class="jb-slot-actions">
+        ${!s.is_hidden ? `<button class="jb-mini-btn" data-action="play-slot" title="Play audio preview">▶ Preview</button>` : ""}
+        <button class="jb-mini-btn" data-action="rename-slot" title="Edit track title &amp; artist label">✏️</button>
+        ${s.is_hidden
+          ? `<button class="jb-mini-btn btn-restore" data-action="restore-slot" title="Bring original song back from Vault">↩️ Bring Back Original</button>`
+          : `<button class="jb-mini-btn btn-hide" data-action="hide-slot" title="Hide song into Vault so NBA 2K14 skips it">🙈 Hide to Vault</button>`}
+        <select class="jb-slot-swap-select" data-role="swap-select">${swapOptions}</select>
+        <button class="jb-mini-btn btn-apply" data-action="apply-swap">Apply</button>
+      </div>
+    `;
+
+    row.querySelector('[data-action="play-slot"]')?.addEventListener("click", () => {
+      playJukeboxPreview({
+        slotIdx: s.slot_idx,
+        vaultId: s.assigned_vault_id,
+        title: `Slot #${s.slot_number}: ${s.title}`,
+        artist: s.artist,
+      });
+    });
+
+    row.querySelector('[data-action="rename-slot"]')?.addEventListener("click", () => {
+      promptRenameJukebox({ slotIdx: s.slot_idx, vaultId: s.assigned_vault_id, title: s.title, artist: s.artist });
+    });
+
+    row.querySelector('[data-action="hide-slot"]')?.addEventListener("click", async () => {
+      await hideJukeboxSlot(s.slot_idx);
+    });
+
+    row.querySelector('[data-action="restore-slot"]')?.addEventListener("click", async () => {
+      if (s.original_vault_id) {
+        await assignVaultSongToSlot(s.slot_idx, s.original_vault_id);
+      }
+    });
+
+    row.querySelector('[data-action="apply-swap"]')?.addEventListener("click", async () => {
+      const sel = row.querySelector('[data-role="swap-select"]');
+      if (!sel || !sel.value) {
+        showToast("Pick a song from the Swap dropdown first.");
+        return;
+      }
+      await assignVaultSongToSlot(s.slot_idx, sel.value);
+    });
+
+    list.appendChild(row);
+  }
+}
+
+function renderJukeboxVault() {
+  const list = $("jbVaultList");
+  if (!list) return;
+  const vault = state.jukebox?.vault || [];
+  const slots = state.jukebox?.slots || [];
+
+  const filter = state.jukeboxVaultFilter || "all";
+  const q = ($("jbVaultSearch")?.value || "").trim().toLowerCase();
+
+  const filtered = vault.filter((v) => {
+    if (filter === "custom" && v.source !== "custom") return false;
+    if (filter === "hidden_orig" && !v.is_hidden_original) return false;
+    if (filter === "original" && v.source !== "original") return false;
+    if (q) {
+      const hay = `${v.title} ${v.artist} ${v.filename || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = `<p class="hint">No songs in this Vault view yet. Upload your own MP3/WAV above or hide any track on the left!</p>`;
+    return;
+  }
+
+  list.innerHTML = "";
+  for (const v of filtered) {
+    const item = document.createElement("div");
+    item.className = `jb-vault-item ${v.source === "custom" ? "is-custom" : (v.is_hidden_original ? "is-hidden-orig" : "")}`;
+
+    const typeBadge = v.source === "custom"
+      ? `<span class="jb-status-badge jb-status-custom">Custom</span>`
+      : (v.is_hidden_original
+        ? `<span class="jb-status-badge jb-status-hidden">Hidden Original</span>`
+        : `<span class="jb-status-badge jb-status-original">2K14 Original</span>`);
+
+    const activeWhere = (v.active_in_slots && v.active_in_slots.length)
+      ? `Playing in Slot ${v.active_in_slots.map((n) => `#${n}`).join(", ")}`
+      : (v.source === "original" ? `Stashed (originally Slot #${(v.origin_slot ?? 0) + 1})` : "Stashed in Vault");
+
+    // Build slot destination picker
+    let slotOpts = `<option value="">Send to Slot #...</option>`;
+    for (const s of slots) {
+      const fits = !v.duration_sec || !s.max_duration_sec || v.duration_sec <= s.max_duration_sec + 0.5;
+      const fitTag = fits ? "✓ Fits" : "✂ Trim";
+      const hiddenTag = s.is_hidden ? " [Hidden]" : "";
+      slotOpts += `<option value="${s.slot_idx}">Slot #${s.slot_number} (${formatDuration(s.max_duration_sec)}) ${fitTag}${hiddenTag}</option>`;
+    }
+
+    item.innerHTML = `
+      <div class="jb-slot-top">
+        <div class="jb-track-meta">
+          <div class="jb-track-title">${escapeHtml(v.title)}</div>
+          <div class="jb-track-sub">
+            <span>${escapeHtml(v.artist || "Unknown Artist")}</span>
+            <span>·</span>
+            <span>${formatDuration(v.duration_sec)}</span>
+            <span>·</span>
+            <span>${escapeHtml(activeWhere)}</span>
+          </div>
+        </div>
+        ${typeBadge}
+      </div>
+      <div class="jb-slot-actions">
+        <button class="jb-mini-btn" data-action="play-vault" title="Preview this song">▶ Play</button>
+        <button class="jb-mini-btn" data-action="rename-vault" title="Rename song">✏️</button>
+        ${v.is_hidden_original && v.origin_slot !== undefined && v.origin_slot !== null
+          ? `<button class="jb-mini-btn btn-restore" data-action="quick-restore" title="Return straight to original Slot #${v.origin_slot + 1}">↩️ Slot #${v.origin_slot + 1}</button>`
+          : ""}
+        ${slots.length ? `<select class="jb-slot-swap-select" data-role="dest-slot">${slotOpts}</select>
+        <button class="jb-mini-btn btn-apply" data-action="send-to-slot">Assign</button>` : ""}
+        ${v.source === "custom" ? `<button class="jb-mini-btn btn-hide" data-action="delete-vault" title="Delete custom song from Vault">🗑</button>` : ""}
+      </div>
+    `;
+
+    item.querySelector('[data-action="play-vault"]')?.addEventListener("click", () => {
+      playJukeboxPreview({ vaultId: v.id, title: v.title, artist: v.artist });
+    });
+
+    item.querySelector('[data-action="rename-vault"]')?.addEventListener("click", () => {
+      promptRenameJukebox({ vaultId: v.id, title: v.title, artist: v.artist });
+    });
+
+    item.querySelector('[data-action="quick-restore"]')?.addEventListener("click", async () => {
+      await assignVaultSongToSlot(v.origin_slot, v.id);
+    });
+
+    item.querySelector('[data-action="send-to-slot"]')?.addEventListener("click", async () => {
+      const sel = item.querySelector('[data-role="dest-slot"]');
+      if (!sel || sel.value === "") {
+        showToast("Choose a destination slot first.");
+        return;
+      }
+      await assignVaultSongToSlot(Number(sel.value), v.id);
+    });
+
+    item.querySelector('[data-action="delete-vault"]')?.addEventListener("click", async () => {
+      if (!confirm(`Delete custom song "${v.title}" from your Song Vault?`)) return;
+      await deleteVaultSong(v.id);
+    });
+
+    list.appendChild(item);
+  }
+}
+
+async function hideJukeboxSlot(slotIdx) {
+  setJukeboxError("");
+  try {
+    const res = await fetch("/api/jukebox/hide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_dir: getJukeboxGameDir(), slot_idx: slotIdx }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Failed to hide slot.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+async function assignVaultSongToSlot(slotIdx, vaultId) {
+  setJukeboxError("");
+  showToast(`Patching Slot #${slotIdx + 1}...`);
+  try {
+    const res = await fetch("/api/jukebox/assign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        game_dir: getJukeboxGameDir(),
+        slot_idx: slotIdx,
+        vault_id: vaultId,
+        auto_trim_fade: Boolean($("jbAutoTrimCheck")?.checked ?? true),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Failed to assign song to slot.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+async function promptRenameJukebox({ vaultId = null, slotIdx = null, title = "", artist = "" }) {
+  const newTitle = prompt("Track Title:", title);
+  if (newTitle === null) return;
+  const newArtist = prompt("Artist:", artist);
+  if (newArtist === null) return;
+  try {
+    const res = await fetch("/api/jukebox/rename", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        game_dir: getJukeboxGameDir(),
+        vault_id: vaultId,
+        slot_idx: slotIdx,
+        title: newTitle,
+        artist: newArtist,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+async function deleteVaultSong(vaultId) {
+  try {
+    const res = await fetch("/api/jukebox/delete-vault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_dir: getJukeboxGameDir(), vault_id: vaultId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Could not delete song.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+async function restoreAllJukebox() {
+  if (!confirm("Restore the ENTIRE original NBA 2K14 soundtrack from jukeboxmusic.bin.original.bak?\n\n(Your custom uploaded songs will still stay safely saved inside your Song Vault!)")) {
+    return;
+  }
+  setJukeboxError("");
+  try {
+    const res = await fetch("/api/jukebox/restore-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_dir: getJukeboxGameDir() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Failed to restore soundtrack.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+function handleJukeboxFilePicked(file) {
+  if (!file) return;
+  state.jukeboxPendingFile = file;
+  $("jbUploadFileLabel").textContent = `Selected: ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+  $("jbAddSongBtn").disabled = false;
+
+  // Smart parse "Artist - Song Title.mp3"
+  const stem = file.name.replace(/\.[^.]+$/, "").trim();
+  if (stem.includes(" - ")) {
+    const parts = stem.split(" - ");
+    $("jbSongArtistInput").value = parts[0].trim();
+    $("jbSongTitleInput").value = parts.slice(1).join(" - ").trim();
+  } else {
+    $("jbSongTitleInput").value = stem;
+    if (!$("jbSongArtistInput").value.trim()) $("jbSongArtistInput").value = "Custom Song";
+  }
+}
+
+async function uploadCustomJukeboxSong() {
+  const file = state.jukeboxPendingFile;
+  if (!file) return;
+  const btn = $("jbAddSongBtn");
+  const prog = $("jbUploadProgress");
+  btn.disabled = true;
+  setJukeboxError("");
+
+  try {
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const rawBuf = new Uint8Array(await file.arrayBuffer());
+    let decodedWavB64 = "";
+    let durationSec = null;
+
+    if (ext !== "xwma" && ext !== "xwm") {
+      if (prog) prog.textContent = "⏳ Decoding audio to 44100 Hz Stereo PCM in browser...";
+      try {
+        const targetSr = state.jukebox?.slots?.[0]?.sample_rate || 44100;
+        const dec = await decodeAudioFileTo44100StereoWav(file, targetSr);
+        if (dec.wavBytes) {
+          decodedWavB64 = uint8ToBase64(dec.wavBytes);
+          durationSec = dec.durationSec;
+        }
+      } catch (decErr) {
+        console.warn("Web Audio decode fallback:", decErr);
+      }
+    }
+
+    if (prog) prog.textContent = "⏳ Saving song into Vault" + ($("jbUploadTargetSlot")?.value ? " & patching slot..." : "...");
+    const targetSlotRaw = $("jbUploadTargetSlot")?.value ?? "";
+    const payload = {
+      game_dir: getJukeboxGameDir(),
+      filename: file.name,
+      title: $("jbSongTitleInput").value.trim() || file.name,
+      artist: $("jbSongArtistInput").value.trim() || "Custom Song",
+      audio_b64: uint8ToBase64(rawBuf),
+      decoded_wav_b64: decodedWavB64 || null,
+      duration_sec: durationSec,
+      target_slot_idx: targetSlotRaw !== "" ? Number(targetSlotRaw) : null,
+      auto_trim_fade: Boolean($("jbAutoTrimCheck")?.checked ?? true),
+    };
+
+    const res = await fetch("/api/jukebox/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+      if (data.jukebox) applyJukeboxState(data.jukebox);
+      setJukeboxError(data.error || "Failed to add song.");
+      return;
+    }
+
+    // Reset upload form
+    state.jukeboxPendingFile = null;
+    $("jbSongFileInput").value = "";
+    $("jbSongTitleInput").value = "";
+    $("jbSongArtistInput").value = "";
+    $("jbUploadFileLabel").textContent = "Click or Drop Audio File Here";
+    if (prog) prog.textContent = "";
+
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  } finally {
+    btn.disabled = !state.jukeboxPendingFile;
+    if (prog && prog.textContent.startsWith("⏳")) prog.textContent = "";
+  }
+}
+
+async function installJukeboxToolFile(file) {
+  if (!file) return;
+  setJukeboxError("");
+  showToast(`Installing ${file.name}...`);
+  try {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const res = await fetch("/api/jukebox/install-tool", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        binary_b64: uint8ToBase64(raw),
+        game_dir: getJukeboxGameDir(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Could not install tool.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  }
+}
+
+function playJukeboxPreview({ vaultId = null, slotIdx = null, title = "Track Preview", artist = "" }) {
+  const bar = $("jukeboxPlayerBar");
+  const audio = $("jukeboxAudioEl");
+  if (!bar || !audio) return;
+
+  const params = new URLSearchParams();
+  if (vaultId) params.set("vault_id", vaultId);
+  if (slotIdx !== null && slotIdx !== undefined) params.set("slot_idx", String(slotIdx));
+  const gd = getJukeboxGameDir();
+  if (gd) params.set("game_dir", gd);
+  params.set("_t", String(Date.now()));
+
+  $("jbPlayerTitle").textContent = title;
+  $("jbPlayerSub").textContent = artist || "Audio Preview";
+  bar.style.display = "flex";
+
+  audio.onerror = () => {
+    showToast("Preview needs xWMAEncode.exe (or ffmpeg) for original 2K14 xWMA tracks.");
+  };
+  audio.src = `/api/jukebox/preview?${params.toString()}`;
+  audio.play().catch(() => {});
+}
+
+function setupSidebarAndJukeboxListeners() {
+  document.querySelectorAll(".sidebar-nav-btn[data-page]").forEach((btn) => {
+    btn.addEventListener("click", () => switchWorkspacePage(btn.dataset.page));
+  });
+
+  if ($("jbScanBtn")) $("jbScanBtn").addEventListener("click", scanJukebox);
+  if ($("jbRestoreAllBtn")) $("jbRestoreAllBtn").addEventListener("click", restoreAllJukebox);
+
+  if ($("jbSlotFilters")) {
+    $("jbSlotFilters").querySelectorAll(".jb-pill-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        $("jbSlotFilters").querySelectorAll(".jb-pill-btn").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        state.jukeboxSlotFilter = b.dataset.filter;
+        renderJukeboxSlots();
+      });
+    });
+  }
+  if ($("jbSlotSearch")) $("jbSlotSearch").addEventListener("input", renderJukeboxSlots);
+
+  if ($("jbVaultFilters")) {
+    $("jbVaultFilters").querySelectorAll(".jb-pill-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        $("jbVaultFilters").querySelectorAll(".jb-pill-btn").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        state.jukeboxVaultFilter = b.dataset.vfilter;
+        renderJukeboxVault();
+      });
+    });
+  }
+  if ($("jbVaultSearch")) $("jbVaultSearch").addEventListener("input", renderJukeboxVault);
+
+  if ($("jbSongFileInput")) {
+    $("jbSongFileInput").addEventListener("change", (e) => handleJukeboxFilePicked(e.target.files[0]));
+  }
+  const drop = $("jbUploadDrop");
+  if (drop) {
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+    drop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      drop.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleJukeboxFilePicked(e.dataTransfer.files[0]);
+    });
+  }
+
+  if ($("jbAddSongBtn")) $("jbAddSongBtn").addEventListener("click", uploadCustomJukeboxSong);
+
+  if ($("jbInstallToolInput")) {
+    $("jbInstallToolInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) installJukeboxToolFile(e.target.files[0]);
+      e.target.value = "";
+    });
+  }
+
+  if ($("jbPlayerCloseBtn")) {
+    $("jbPlayerCloseBtn").addEventListener("click", () => {
+      const audio = $("jukeboxAudioEl");
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute("src");
+      }
+      if ($("jukeboxPlayerBar")) $("jukeboxPlayerBar").style.display = "none";
+    });
+  }
 }
 
 init();

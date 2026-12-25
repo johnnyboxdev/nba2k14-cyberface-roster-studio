@@ -7,6 +7,50 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div class="app-shell">
+    <!-- LEFT SIDEBAR NAVIGATION -->
+    <aside class="app-sidebar" id="appSidebar">
+      <div class="sidebar-brand">
+        <div class="brand-badge">2K14</div>
+        <div>
+          <div class="sidebar-brand-title">2K14 Mod Studio</div>
+          <div class="sidebar-brand-sub">All-in-One PC Suite</div>
+        </div>
+      </div>
+
+      <div class="sidebar-section-label">Workspaces</div>
+      <nav class="sidebar-nav">
+        <button class="sidebar-nav-btn active" data-page="roster" id="navPageRoster">
+          <span class="sidebar-nav-icon">🏀</span>
+          <span class="sidebar-nav-text">
+            <strong>Player &amp; Roster Studio</strong>
+            <small>Cyberfaces, DNA, Teams &amp; .ROS</small>
+          </span>
+        </button>
+
+        <button class="sidebar-nav-btn" data-page="jukebox" id="navPageJukebox">
+          <span class="sidebar-nav-icon">🎵</span>
+          <span class="sidebar-nav-text">
+            <strong>Jukebox Studio</strong>
+            <small>Custom Songs &amp; Song Vault</small>
+          </span>
+          <span class="sidebar-badge" id="sidebarJukeboxBadge" style="display:none;">20</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-footer-tip">
+          <strong>🛡️ Safe Modding:</strong> Both <code>.ROS</code> rosters and <code>jukeboxmusic.bin</code> are auto-backed up before any edit.
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE AREA -->
+    <div class="app-workspace">
+      <!-- ================================================================
+           PAGE 1: PLAYER & ROSTER STUDIO
+           ================================================================ -->
+      <div class="studio-page active" id="page-roster">
   <header class="topbar">
     <div class="brand">
       <div class="brand-badge">2K14</div>
@@ -935,6 +979,155 @@
       </div>
     </section>
   </main>
+      </div> <!-- end #page-roster -->
+
+      <!-- ================================================================
+           PAGE 2: JUKEBOX / SOUNDTRACK STUDIO
+           ================================================================ -->
+      <div class="studio-page" id="page-jukebox">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-badge" style="background:linear-gradient(135deg,#0284c7,#38bdf8);">🎵</div>
+            <div>
+              <h1>NBA 2K14 Jukebox &amp; Song Vault</h1>
+              <p class="subtitle">Replace in-game soundtrack tracks, hide songs safely into your Vault, and swap them back anytime</p>
+            </div>
+          </div>
+          <div class="status-pills" id="jbStatusPills">
+            <span class="pill pill-muted" id="jbPillBin">jukeboxmusic.bin: Not scanned</span>
+            <span class="pill pill-muted" id="jbPillCounts">0 Active · 0 Hidden</span>
+            <span class="pill pill-muted" id="jbPillTool">xWMA Encoder: Checking...</span>
+          </div>
+        </header>
+
+        <section class="jukebox-paths-bar">
+          <div class="path-field">
+            <label for="jbGameDirInput">NBA 2K14 Main Folder (where <code>jukeboxmusic.bin</code> lives)</label>
+            <input type="text" id="jbGameDirInput" placeholder="C:\Games\NBA 2K14\NBA2K14" />
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="jbScanBtn" class="btn btn-primary">🔄 Scan Jukebox</button>
+            <button id="jbRestoreAllBtn" class="btn btn-secondary" title="Restore the entire original NBA 2K14 soundtrack from jukeboxmusic.bin.original.bak">↩️ Restore Original Soundtrack</button>
+          </div>
+        </section>
+
+        <main class="jukebox-main">
+          <!-- Audio Encoder Status / Drop-in Helper -->
+          <div class="jukebox-tool-banner" id="jbToolBanner" style="display:none;">
+            <div id="jbToolBannerText"></div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label class="btn btn-secondary" style="cursor:pointer; margin:0; font-size:12px; padding:7px 12px;">
+                <input type="file" id="jbInstallToolInput" accept=".exe" hidden />
+                📦 Install <code>xWMAEncode.exe</code> into Studio
+              </label>
+            </div>
+          </div>
+
+          <!-- Scan Error / Info Callout -->
+          <div id="jbErrorBox" class="result-box" style="display:none; margin-bottom:14px;"></div>
+
+          <div class="jukebox-grid">
+            <!-- LEFT COLUMN: ACTIVE IN-GAME SOUNDTRACK (jukeboxmusic.bin) -->
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+                <h2 style="margin:0;">🎛️ In-Game Soundtrack (<code>jukeboxmusic.bin</code>)</h2>
+                <label class="checkbox-label" style="margin:0; font-size:12px;">
+                  <input type="checkbox" id="jbAutoTrimCheck" checked />
+                  <span><strong>Auto-Trim + 2.5s Fade-Out</strong> if song &gt; slot length</span>
+                </label>
+              </div>
+              <p class="hint" style="margin-top:0;">
+                Hide any song to skip it in-game (it stays safely stashed in your Vault on the right so you can switch it back anytime!), or swap any Vault song into a slot.
+              </p>
+
+              <div class="jb-toolbar">
+                <div class="jb-filter-pills" id="jbSlotFilters">
+                  <button class="jb-pill-btn active" data-filter="all">All</button>
+                  <button class="jb-pill-btn" data-filter="active">Active</button>
+                  <button class="jb-pill-btn" data-filter="custom">Custom</button>
+                  <button class="jb-pill-btn" data-filter="hidden">Hidden</button>
+                </div>
+                <input type="text" id="jbSlotSearch" placeholder="Search slots..." style="max-width:210px; padding:6px 10px;" />
+              </div>
+
+              <div class="jb-slot-list" id="jbSlotList">
+                <p class="hint">Click <strong>🔄 Scan Jukebox</strong> above to load your NBA 2K14 soundtrack slots.</p>
+              </div>
+            </div>
+
+            <!-- RIGHT COLUMN: SONG VAULT (CUSTOM UPLOADS + HIDDEN ORIGINALS) -->
+            <div style="display:flex; flex-direction:column; gap:16px;">
+              <!-- Upload Custom Song Card -->
+              <div class="card">
+                <h2>➕ Add Your Own Custom Song</h2>
+                <label class="jb-upload-drop" id="jbUploadDrop">
+                  <input type="file" id="jbSongFileInput" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,.xwma,.xwm,audio/*" hidden />
+                  <div style="font-size:26px;">🎧</div>
+                  <strong id="jbUploadFileLabel">Click or Drop Audio File Here</strong>
+                  <span class="hint" style="margin:0;">Supports <code>.mp3</code>, <code>.wav</code>, <code>.m4a</code>, <code>.ogg</code>, <code>.flac</code>, or pre-converted <code>.xwma</code></span>
+                </label>
+
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label for="jbSongTitleInput">Song Title</label>
+                    <input type="text" id="jbSongTitleInput" placeholder="e.g. Still D.R.E." maxlength="80" />
+                  </div>
+                  <div class="form-group">
+                    <label for="jbSongArtistInput">Artist</label>
+                    <input type="text" id="jbSongArtistInput" placeholder="e.g. Dr. Dre ft. Snoop Dogg" maxlength="80" />
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="jbUploadTargetSlot">After Adding to Vault:</label>
+                  <select id="jbUploadTargetSlot">
+                    <option value="">Store in Song Vault only (assign to a slot later)</option>
+                  </select>
+                </div>
+
+                <button id="jbAddSongBtn" class="btn btn-primary" style="width:100%;" disabled>
+                  ➕ Add Song to Vault
+                </button>
+                <small class="hint" id="jbUploadProgress" style="margin-top:6px;"></small>
+              </div>
+
+              <!-- Song Vault Library Card -->
+              <div class="card">
+                <h2>🗄️ Song Vault (Custom &amp; Hidden Songs)</h2>
+                <p class="hint" style="margin-top:0;">
+                  Every original NBA 2K14 song is backed up here automatically on first scan — plus all custom songs you upload. Swap any song in or out anytime!
+                </p>
+
+                <div class="jb-toolbar">
+                  <div class="jb-filter-pills" id="jbVaultFilters">
+                    <button class="jb-pill-btn active" data-vfilter="all">All Vault</button>
+                    <button class="jb-pill-btn" data-vfilter="custom">⭐ Custom</button>
+                    <button class="jb-pill-btn" data-vfilter="hidden_orig">🙈 Hidden Originals</button>
+                    <button class="jb-pill-btn" data-vfilter="original">📀 2K14 Originals</button>
+                  </div>
+                  <input type="text" id="jbVaultSearch" placeholder="Search Vault..." style="max-width:180px; padding:6px 10px;" />
+                </div>
+
+                <div class="jb-vault-list" id="jbVaultList">
+                  <p class="hint">Your Vault will appear here after scanning <code>jukeboxmusic.bin</code> or uploading custom songs.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div> <!-- end #page-jukebox -->
+    </div> <!-- end .app-workspace -->
+  </div> <!-- end .app-shell -->
+
+  <!-- STICKY AUDIO PREVIEW PLAYER BAR -->
+  <div class="jb-player-bar" id="jukeboxPlayerBar" style="display:none;">
+    <div class="jb-player-info">
+      <strong id="jbPlayerTitle">Now Playing</strong>
+      <small id="jbPlayerSub">Preview</small>
+    </div>
+    <audio id="jukeboxAudioEl" controls></audio>
+    <button class="jb-mini-btn" id="jbPlayerCloseBtn" title="Close player">✕</button>
+  </div>
 
   <div id="toast" class="toast"></div>
   <script src="/app.js"></script>

@@ -21,7 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
 
@@ -32,6 +32,7 @@ from core.face_pipeline import (
     match_body_texture,
 )
 from core.iff_engine import CyberfaceIff
+from core.jukebox_engine import JukeboxManager
 from core.ros_engine import (
     ARCHETYPE_PRESETS,
     GEAR_OPTIONS,
@@ -54,6 +55,7 @@ from core.team_art_engine import (
 APP_ROOT = Path(__file__).resolve().parent
 WEB_DIR = APP_ROOT / "web"
 EXPORTS_DIR = APP_ROOT / "exports"
+JUKEBOX = JukeboxManager(APP_ROOT)
 
 RECOMMENDED_BASES = [
     {"id": "0839", "file": "png0839.iff", "name": "Tony Parker", "note": "Sharp jaw, lean nose, clean shaved dome (Best Derek Ramsay shape)"},
@@ -293,6 +295,46 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
             })
+        elif parsed.path == "/api/jukebox/preview":
+            qs = parse_qs(parsed.query)
+            vault_id = qs.get("vault_id", [None])[0]
+            slot_raw = qs.get("slot_idx", [None])[0]
+            game_dir_raw = qs.get("game_dir", [None])[0]
+            slot_idx = int(slot_raw) if (slot_raw is not None and slot_raw.isdigit()) else None
+            game_dir = Path(game_dir_raw) if game_dir_raw else None
+            try:
+                audio_bytes, mime = JUKEBOX.get_preview_audio(game_dir, vault_id=vault_id, slot_idx=slot_idx)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=404)
+                return
+
+            total_len = len(audio_bytes)
+            range_hdr = self.headers.get("Range")
+            if range_hdr and range_hdr.startswith("bytes="):
+                spec = range_hdr[6:].split(",")[0].strip()
+                start_s, _, end_s = spec.partition("-")
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else (total_len - 1)
+                start = max(0, min(start, total_len - 1))
+                end = max(start, min(end, total_len - 1))
+                chunk = audio_bytes[start:end + 1]
+                self.send_response(HTTPStatus.PARTIAL_CONTENT)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total_len}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(total_len))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(audio_bytes)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -707,6 +749,153 @@ class StudioHandler(BaseHTTPRequestHandler):
                         img.save(fp, format="PNG")
                         saved_files.append(str(fp))
                 self._send_json({"ok": True, "export_dir": str(out_dir), "files": saved_files})
+                return
+
+            # ------------------------------------------------------------------
+            # Jukebox / Soundtrack Studio API
+            # ------------------------------------------------------------------
+            if parsed.path == "/api/jukebox/scan":
+                game_dir = Path(body.get("game_dir", ""))
+                res = JUKEBOX.scan_jukebox(game_dir)
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/upload":
+                game_dir_str = body.get("game_dir", "")
+                game_dir = Path(game_dir_str) if game_dir_str else None
+                filename = str(body.get("filename") or "custom_song.mp3")
+                title = str(body.get("title") or "")
+                artist = str(body.get("artist") or "")
+                audio_b64 = body.get("audio_b64") or ""
+                if not audio_b64:
+                    self._send_json({"error": "No audio data received."}, status=400)
+                    return
+                if "," in audio_b64:
+                    audio_b64 = audio_b64.split(",", 1)[1]
+                raw_bytes = base64.b64decode(audio_b64)
+
+                decoded_wav_bytes = None
+                wav_b64 = body.get("decoded_wav_b64") or ""
+                if wav_b64:
+                    if "," in wav_b64:
+                        wav_b64 = wav_b64.split(",", 1)[1]
+                    decoded_wav_bytes = base64.b64decode(wav_b64)
+
+                duration_sec = body.get("duration_sec")
+                entry = JUKEBOX.add_custom_song_to_vault(
+                    title=title,
+                    artist=artist,
+                    filename=filename,
+                    raw_bytes=raw_bytes,
+                    decoded_wav_bytes=decoded_wav_bytes,
+                    duration_sec=float(duration_sec) if duration_sec is not None else None,
+                    game_dir=game_dir,
+                )
+
+                # Optionally assign straight into a target slot after uploading
+                target_slot = body.get("target_slot_idx")
+                if target_slot is not None and game_dir is not None:
+                    try:
+                        res = JUKEBOX.assign_vault_song_to_slot(
+                            game_dir,
+                            int(target_slot),
+                            entry["id"],
+                            auto_trim_fade=bool(body.get("auto_trim_fade", True)),
+                        )
+                        res["uploaded_song"] = entry
+                        self._send_json(res)
+                        return
+                    except (ValueError, RuntimeError) as exc:
+                        # Still saved safely in Vault — return Vault state + helpful error message
+                        state_res = JUKEBOX.scan_jukebox(game_dir) if game_dir.exists() else {}
+                        self._send_json({
+                            "error": str(exc),
+                            "uploaded_song": entry,
+                            "jukebox": state_res,
+                        }, status=400)
+                        return
+
+                state_res = JUKEBOX.scan_jukebox(game_dir) if (game_dir and game_dir.exists()) else {"vault": []}
+                state_res["uploaded_song"] = entry
+                state_res["patch_note"] = f"Added '{entry['title']}' to your Song Vault!"
+                self._send_json(state_res)
+                return
+
+            if parsed.path == "/api/jukebox/assign":
+                game_dir = Path(body.get("game_dir", ""))
+                slot_idx = int(body.get("slot_idx", 0))
+                vault_id = str(body.get("vault_id") or "")
+                auto_trim = bool(body.get("auto_trim_fade", True))
+                try:
+                    res = JUKEBOX.assign_vault_song_to_slot(game_dir, slot_idx, vault_id, auto_trim_fade=auto_trim)
+                except (ValueError, RuntimeError, FileNotFoundError, KeyError) as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/hide":
+                game_dir = Path(body.get("game_dir", ""))
+                slot_idx = int(body.get("slot_idx", 0))
+                res = JUKEBOX.hide_slot(game_dir, slot_idx)
+                res["patch_note"] = f"Hidden Slot #{slot_idx + 1} (stashed safely in your Song Vault — NBA 2K14 will skip it)."
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/rename":
+                game_dir = Path(body.get("game_dir", ""))
+                vault_id = body.get("vault_id")
+                slot_idx = body.get("slot_idx")
+                title = str(body.get("title") or "")
+                artist = str(body.get("artist") or "")
+                res = JUKEBOX.rename_entry(
+                    game_dir,
+                    title=title,
+                    artist=artist,
+                    vault_id=str(vault_id) if vault_id else None,
+                    slot_idx=int(slot_idx) if slot_idx is not None else None,
+                )
+                res["patch_note"] = "Updated track title & artist label."
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/delete-vault":
+                game_dir = Path(body.get("game_dir", ""))
+                vault_id = str(body.get("vault_id") or "")
+                try:
+                    res = JUKEBOX.delete_vault_song(game_dir, vault_id)
+                except (ValueError, KeyError) as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                res["patch_note"] = "Removed custom song from your Song Vault."
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/restore-all":
+                game_dir = Path(body.get("game_dir", ""))
+                try:
+                    res = JUKEBOX.restore_full_original(game_dir)
+                except FileNotFoundError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/jukebox/install-tool":
+                filename = str(body.get("filename") or "")
+                b64 = str(body.get("binary_b64") or "")
+                if "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                raw_bin = base64.b64decode(b64)
+                try:
+                    tools = JUKEBOX.install_tool_binary(filename, raw_bin)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                game_dir_str = body.get("game_dir", "")
+                res = JUKEBOX.scan_jukebox(Path(game_dir_str)) if game_dir_str else {"tools": tools}
+                res["patch_note"] = f"Installed {filename} into Studio tools folder!"
+                self._send_json(res)
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND)
