@@ -2542,26 +2542,32 @@ function applyJukeboxState(data) {
   }
 
   const tools = data.tools || {};
+  const encName = tools.encoder_name || "xWMA Encoder";
   if (pillTool) {
     if (tools.has_xwma_encode) {
       pillTool.className = "pill pill-ok";
-      pillTool.textContent = "xWMAEncode: Ready";
+      pillTool.textContent = `Encoder: ${encName} Ready`;
     } else {
       pillTool.className = "pill pill-err";
-      pillTool.textContent = "xWMAEncode: Not Installed";
+      pillTool.textContent = "xWMA Encoder: Not Installed";
     }
+  }
+
+  const autoBtn = $("jbAutoDownloadToolBtn");
+  if (autoBtn) {
+    autoBtn.style.display = tools.has_xwma_encode ? "none" : "inline-flex";
   }
 
   if (banner && bannerText) {
     banner.style.display = "flex";
     if (tools.has_xwma_encode) {
       banner.classList.add("ready");
-      bannerText.innerHTML = `<strong>✅ Full MP3 / WAV → NBA 2K14 xWMA Conversion Ready!</strong> Detected <code>xWMAEncode.exe</code>. You can upload any MP3/WAV/M4A/FLAC song, hide/unhide tracks, and preview songs in-browser.`;
+      bannerText.innerHTML = `<strong>✅ Full MP3 / WAV → NBA 2K14 xWMA Conversion Ready!</strong> Using <code>${escapeHtml(encName)}</code>. You can upload any MP3/WAV/M4A/FLAC song, hide/unhide tracks, and preview original 2K14 songs right in the browser.`;
     } else {
       banner.classList.remove("ready");
       bannerText.innerHTML =
-        `<strong>ℹ️ Quick Tip for Custom MP3/WAV Songs:</strong> Hiding, restoring &amp; swapping original 2K14 tracks (and uploading <code>.xwma</code> files) works immediately! ` +
-        `To auto-convert <strong>MP3 / WAV / M4A</strong> files into NBA 2K14's xWMA format, drop Microsoft's <code>xWMAEncode.exe</code> (515 KB from DirectX SDK) using the button on the right (or place it in <code>${escapeHtml(tools.tools_dir || "tools")}</code>).`;
+        `<strong>🎵 1-Click Setup for Custom MP3/WAV Songs:</strong> Click <strong>⬇️ Auto-Download xWMA Encoder (272 KB)</strong> on the right to automatically install open-source <code>WMAEncodeRS.exe</code> (uses Windows' built-in audio runtime — no 571 MB DirectX SDK needed!). ` +
+        `Hiding, restoring &amp; swapping original 2K14 tracks already works right now.`;
     }
   }
 
@@ -3071,10 +3077,39 @@ function playJukeboxPreview({ vaultId = null, slotIdx = null, title = "Track Pre
   bar.style.display = "flex";
 
   audio.onerror = () => {
-    showToast("Preview needs xWMAEncode.exe (or ffmpeg) for original 2K14 xWMA tracks.");
+    showToast("Click 'Auto-Download xWMA Encoder' above to preview original 2K14 xWMA tracks.");
   };
   audio.src = `/api/jukebox/preview?${params.toString()}`;
   audio.play().catch(() => {});
+}
+
+async function autoDownloadJukeboxEncoder() {
+  const btn = $("jbAutoDownloadToolBtn");
+  setJukeboxError("");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Downloading WMAEncodeRS (272 KB)...";
+  }
+  try {
+    const res = await fetch("/api/jukebox/download-encoder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_dir: getJukeboxGameDir() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJukeboxError(data.error || "Failed to download xWMA encoder.");
+      return;
+    }
+    applyJukeboxState(data);
+  } catch (err) {
+    setJukeboxError(String(err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⬇️ Auto-Download xWMA Encoder (272 KB)";
+    }
+  }
 }
 
 function setupSidebarAndJukeboxListeners() {
@@ -3084,6 +3119,7 @@ function setupSidebarAndJukeboxListeners() {
 
   if ($("jbScanBtn")) $("jbScanBtn").addEventListener("click", scanJukebox);
   if ($("jbRestoreAllBtn")) $("jbRestoreAllBtn").addEventListener("click", restoreAllJukebox);
+  if ($("jbAutoDownloadToolBtn")) $("jbAutoDownloadToolBtn").addEventListener("click", autoDownloadJukeboxEncoder);
 
   if ($("jbSlotFilters")) {
     $("jbSlotFilters").querySelectorAll(".jb-pill-btn").forEach((b) => {

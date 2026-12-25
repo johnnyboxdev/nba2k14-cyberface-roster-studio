@@ -898,6 +898,18 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if parsed.path == "/api/jukebox/download-encoder":
+                try:
+                    tools = JUKEBOX.download_wmaencoders()
+                except RuntimeError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                game_dir_str = body.get("game_dir", "")
+                res = JUKEBOX.scan_jukebox(Path(game_dir_str)) if game_dir_str else {"tools": tools}
+                res["patch_note"] = "Downloaded & installed WMAEncodeRS.exe (xWMA encoder ready)!"
+                self._send_json(res)
+                return
+
             self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
             traceback.print_exc()

@@ -1015,10 +1015,13 @@
           <!-- Audio Encoder Status / Drop-in Helper -->
           <div class="jukebox-tool-banner" id="jbToolBanner" style="display:none;">
             <div id="jbToolBannerText"></div>
-            <div style="display:flex; align-items:center; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button id="jbAutoDownloadToolBtn" class="btn btn-primary" style="font-size:12px; padding:7px 13px;">
+                ⬇️ Auto-Download xWMA Encoder (272 KB)
+              </button>
               <label class="btn btn-secondary" style="cursor:pointer; margin:0; font-size:12px; padding:7px 12px;">
                 <input type="file" id="jbInstallToolInput" accept=".exe" hidden />
-                📦 Install <code>xWMAEncode.exe</code> into Studio
+                📦 Or Upload <code>.exe</code> Manually
               </label>
             </div>
           </div>

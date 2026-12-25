@@ -28,11 +28,18 @@ import struct
 import subprocess
 import tempfile
 import time
+import urllib.request
 import uuid
 import wave
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+WMAENCODERS_ZIP_URL = (
+    "https://github.com/MSIVST/WMAEncodeRS/releases/download/v0.6.0/WMAEncodeRS-v0.6.0-win-x64.zip"
+)
+WMAENCODERS_LATEST_API = "https://api.github.com/repos/MSIVST/WMAEncodeRS/releases/latest"
 
 CHUNK_MAGIC = b"\x69\xa1\xbe\xd2"
 CHUNK_HEADER_SIZE = 0x38
@@ -116,19 +123,24 @@ class JukeboxSongSlot:
 # ---------------------------------------------------------------------------
 
 def detect_audio_tools(app_root: Path, game_dir: Path | None = None) -> dict[str, Any]:
-    """Locate xWMAEncode.exe and ffmpeg on the user's PC."""
+    """Locate xWMAEncode.exe, WMAEncodeRS.exe, and ffmpeg on the user's PC."""
     tools_dir = app_root / "tools"
 
-    xwma_candidates: list[Path] = [
-        tools_dir / "xWMAEncode.exe",
-        tools_dir / "xwmaencode.exe",
-        app_root / "xWMAEncode.exe",
-        app_root / "xwmaencode.exe",
+    xwma_candidates: list[tuple[str, Path]] = [
+        ("xwmaencode", tools_dir / "xWMAEncode.exe"),
+        ("xwmaencode", tools_dir / "xwmaencode.exe"),
+        ("wmaencoders", tools_dir / "WMAEncodeRS.exe"),
+        ("wmaencoders", tools_dir / "wmaencoders.exe"),
+        ("xwmaencode", app_root / "xWMAEncode.exe"),
+        ("xwmaencode", app_root / "xwmaencode.exe"),
+        ("wmaencoders", app_root / "WMAEncodeRS.exe"),
+        ("wmaencoders", app_root / "wmaencoders.exe"),
     ]
     if game_dir is not None:
         xwma_candidates.extend([
-            game_dir / "xWMAEncode.exe",
-            game_dir / "xwmaencode.exe",
+            ("xwmaencode", game_dir / "xWMAEncode.exe"),
+            ("xwmaencode", game_dir / "xwmaencode.exe"),
+            ("wmaencoders", game_dir / "WMAEncodeRS.exe"),
         ])
 
     # Standard DirectX SDK (June 2010) & Windows SDK paths
@@ -139,17 +151,25 @@ def detect_audio_tools(app_root: Path, game_dir: Path | None = None) -> dict[str
                 r"Microsoft DirectX SDK (June 2010)\Utilities\bin\x86\xWMAEncode.exe",
                 r"Microsoft DirectX SDK (June 2010)\Utilities\bin\x64\xWMAEncode.exe",
             ):
-                xwma_candidates.append(Path(prog) / sub)
+                xwma_candidates.append(("xwmaencode", Path(prog) / sub))
 
     xwma_path: str | None = None
-    for cand in xwma_candidates:
+    encoder_kind: str | None = None
+    for kind, cand in xwma_candidates:
         if cand.exists() and cand.is_file():
             xwma_path = str(cand)
+            encoder_kind = kind
             break
     if not xwma_path:
         which_x = shutil.which("xWMAEncode") or shutil.which("xWMAEncode.exe") or shutil.which("xwmaencode")
         if which_x:
             xwma_path = which_x
+            encoder_kind = "xwmaencode"
+        else:
+            which_rs = shutil.which("WMAEncodeRS") or shutil.which("WMAEncodeRS.exe") or shutil.which("wmaencoders")
+            if which_rs:
+                xwma_path = which_rs
+                encoder_kind = "wmaencoders"
 
     ffmpeg_candidates: list[Path] = [
         tools_dir / "ffmpeg.exe",
@@ -166,8 +186,11 @@ def detect_audio_tools(app_root: Path, game_dir: Path | None = None) -> dict[str
         if which_ff:
             ffmpeg_path = which_ff
 
+    encoder_name = Path(xwma_path).name if xwma_path else None
     return {
         "xwma_encode": xwma_path,
+        "encoder_kind": encoder_kind,
+        "encoder_name": encoder_name,
         "has_xwma_encode": bool(xwma_path),
         "ffmpeg": ffmpeg_path,
         "has_ffmpeg": bool(ffmpeg_path),
@@ -507,16 +530,23 @@ def encode_wav_to_xwma(
     xwma_encode_path: str,
     target_block_align: int,
     sample_rate: int = 44100,
+    encoder_kind: str = "xwmaencode",
 ) -> tuple[bytes, dict[str, Any]]:
     """
-    Encode a 16-bit PCM WAV into XAudio2 RIFF XWMA using Microsoft's xWMAEncode.exe,
-    automatically selecting the bitrate that matches `target_block_align`.
+    Encode a 16-bit PCM WAV into XAudio2 RIFF XWMA using either Microsoft's xWMAEncode.exe
+    or the open-source WMAEncodeRS.exe (built on Windows Media runtime), automatically
+    selecting the bitrate that matches `target_block_align`.
     """
     candidates: list[int] = []
     hint = BLOCK_ALIGN_BITRATE_HINT.get(target_block_align)
     if hint:
         candidates.append(hint)
-    for br in XWMA_BITRATES_BY_SR.get(sample_rate, [48000, 96000, 192000, 32000]):
+    extra_rates = (
+        [48000, 96000, 128000, 192000, 64000, 32000]
+        if encoder_kind == "wmaencoders"
+        else XWMA_BITRATES_BY_SR.get(sample_rate, [48000, 96000, 192000, 32000])
+    )
+    for br in extra_rates:
         if br not in candidates:
             candidates.append(br)
 
@@ -527,11 +557,19 @@ def encode_wav_to_xwma(
     with tempfile.TemporaryDirectory(prefix="2k14_xwma_") as td:
         for br in candidates:
             out_xwma = Path(td) / f"out_{br}.xwma"
-            proc = subprocess.run(
-                [xwma_encode_path, "-b", str(br), str(wav_path), str(out_xwma)],
-                capture_output=True,
-                text=True,
-            )
+            if encoder_kind == "wmaencoders":
+                cmd = [
+                    xwma_encode_path,
+                    str(wav_path),
+                    str(out_xwma),
+                    "--xwma",
+                    "-b", str(max(20, br // 1000)),
+                    "--out-samplerate", str(sample_rate),
+                    "-s",
+                ]
+            else:
+                cmd = [xwma_encode_path, "-b", str(br), str(wav_path), str(out_xwma)]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode != 0 or not out_xwma.exists():
                 last_err = proc.stderr.strip() or proc.stdout.strip()
                 continue
@@ -544,25 +582,27 @@ def encode_wav_to_xwma(
 
     if best_bytes is not None and best_parsed is not None:
         return best_bytes, best_parsed
-    raise RuntimeError(f"xWMAEncode failed to encode {wav_path.name}: {last_err}")
+    raise RuntimeError(f"xWMA encoder failed on {wav_path.name}: {last_err}")
 
 
 def decode_xwma_to_wav(
     xwma_bytes: bytes,
     tools: dict[str, Any],
 ) -> bytes:
-    """Decode RIFF XWMA bytes into browser-playable WAV using xWMAEncode.exe or ffmpeg."""
+    """Decode RIFF XWMA bytes into browser-playable WAV using xWMAEncode.exe, WMAEncodeRS.exe, or ffmpeg."""
     with tempfile.TemporaryDirectory(prefix="2k14_dec_") as td:
-        in_xwm = Path(td) / "track.xwm"
+        in_xwm = Path(td) / "track.xwma"
         out_wav = Path(td) / "track.wav"
         in_xwm.write_bytes(xwma_bytes)
 
         if tools.get("xwma_encode"):
-            proc = subprocess.run(
-                [tools["xwma_encode"], str(in_xwm), str(out_wav)],
-                capture_output=True,
-                text=True,
+            kind = tools.get("encoder_kind") or "xwmaencode"
+            cmd = (
+                [tools["xwma_encode"], str(in_xwm), str(out_wav), "-s"]
+                if kind == "wmaencoders"
+                else [tools["xwma_encode"], str(in_xwm), str(out_wav)]
             )
+            proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 44:
                 return out_wav.read_bytes()
 
@@ -576,8 +616,8 @@ def decode_xwma_to_wav(
                 return out_wav.read_bytes()
 
     raise RuntimeError(
-        "To preview original in-game xWMA songs in the browser, place xWMAEncode.exe (or ffmpeg.exe) "
-        f"inside {tools.get('tools_dir')}."
+        "To preview original in-game xWMA songs in the browser, click 'Auto-Download xWMA Encoder' "
+        f"in the Jukebox banner (or place xWMAEncode.exe / WMAEncodeRS.exe in {tools.get('tools_dir')})."
     )
 
 
@@ -1121,13 +1161,13 @@ class JukeboxManager:
                         xwma_bytes = cand_bytes
                         xwma_parsed = cand_parsed
 
-        # 2. Otherwise encode from WAV (or preview_file via ffmpeg) using xWMAEncode.exe
+        # 2. Otherwise encode from WAV (or preview_file via ffmpeg) using xWMAEncode.exe or WMAEncodeRS.exe
         if xwma_bytes is None:
             if not tools.get("has_xwma_encode"):
                 raise RuntimeError(
-                    "xWMAEncode.exe is required to convert MP3/WAV songs into NBA 2K14's xWMA format. "
-                    f"Download Microsoft's xWMAEncode.exe (515 KB) and place it in: {tools['tools_dir']} "
-                    "(or upload a pre-converted .xwma / .xwm file directly!)."
+                    "An xWMA encoder is needed to convert MP3/WAV songs for NBA 2K14. "
+                    "Click the '⬇️ Auto-Download xWMA Encoder (272 KB)' button at the top of Jukebox Studio "
+                    "(or place xWMAEncode.exe / WMAEncodeRS.exe in tools\\)."
                 )
 
             wav_bytes: bytes | None = None
@@ -1172,6 +1212,7 @@ class JukeboxManager:
                 wav_bytes = trim_and_fade_wav_bytes(wav_bytes, max(2.0, max_dur - 0.6), fade_out_sec=2.5)
                 trimmed = True
 
+            enc_kind = tools.get("encoder_kind") or "xwmaencode"
             with tempfile.TemporaryDirectory(prefix="2k14_enc_") as td:
                 tmp_wav = Path(td) / "input.wav"
                 tmp_wav.write_bytes(wav_bytes)
@@ -1180,6 +1221,7 @@ class JukeboxManager:
                     tools["xwma_encode"],
                     target_block_align=slot.block_align,
                     sample_rate=slot.sample_rate,
+                    encoder_kind=enc_kind,
                 )
 
                 # If packet rounding still produced 1-3 extra packets, trim 1.5s more and re-encode once
@@ -1193,6 +1235,7 @@ class JukeboxManager:
                         tools["xwma_encode"],
                         target_block_align=slot.block_align,
                         sample_rate=slot.sample_rate,
+                        encoder_kind=enc_kind,
                     )
                     trimmed = True
 
@@ -1394,13 +1437,70 @@ class JukeboxManager:
         raise FileNotFoundError("Audio preview is not available for this track.")
 
     def install_tool_binary(self, filename: str, raw_bytes: bytes) -> dict[str, Any]:
-        """Allow the user to upload xWMAEncode.exe (or ffmpeg.exe) right into <APP_ROOT>/tools/."""
+        """Allow the user to upload xWMAEncode.exe, WMAEncodeRS.exe, or ffmpeg.exe right into <APP_ROOT>/tools/."""
         base = Path(filename).name
         lower = base.lower()
-        if lower not in ("xwmaencode.exe", "ffmpeg.exe", "ffmpeg"):
-            raise ValueError("Please select xWMAEncode.exe or ffmpeg.exe.")
+        name_map = {
+            "xwmaencode.exe": "xWMAEncode.exe",
+            "wmaencoders.exe": "WMAEncodeRS.exe",
+            "ffmpeg.exe": "ffmpeg.exe",
+            "ffmpeg": "ffmpeg",
+        }
+        if lower not in name_map:
+            raise ValueError("Please select xWMAEncode.exe, WMAEncodeRS.exe, or ffmpeg.exe.")
         tools_dir = self.app_root / "tools"
         tools_dir.mkdir(parents=True, exist_ok=True)
-        dest = tools_dir / ("xWMAEncode.exe" if lower == "xwmaencode.exe" else base)
+        dest = tools_dir / name_map[lower]
         dest.write_bytes(raw_bytes)
         return detect_audio_tools(self.app_root)
+
+    def download_wmaencoders(self) -> dict[str, Any]:
+        """
+        1-click download of the open-source WMAEncodeRS.exe (272 KB, MIT/LGPL) from GitHub Releases
+        into <APP_ROOT>/tools/WMAEncodeRS.exe. Uses Windows' built-in Windows Media runtime to encode
+        and decode XAudio2 .xwma files without needing the 571 MB DirectX SDK!
+        """
+        tools_dir = self.app_root / "tools"
+        tools_dir.mkdir(parents=True, exist_ok=True)
+        dest = tools_dir / "WMAEncodeRS.exe"
+
+        urls_to_try = [WMAENCODERS_ZIP_URL]
+        # Also discover latest release zip URL dynamically if pinned version changes
+        try:
+            req = urllib.request.Request(
+                WMAENCODERS_LATEST_API,
+                headers={"User-Agent": "NBA2K14-Studio/2.0", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            for asset in rel.get("assets", []):
+                aname = str(asset.get("name", "")).lower()
+                aurl = str(asset.get("browser_download_url", ""))
+                if aname.endswith(".zip") and "win" in aname and aurl and aurl not in urls_to_try:
+                    urls_to_try.insert(0, aurl)
+        except Exception:
+            pass
+
+        last_err = ""
+        for zip_url in urls_to_try:
+            try:
+                req = urllib.request.Request(zip_url, headers={"User-Agent": "NBA2K14-Studio/2.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    zip_bytes = resp.read()
+                with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                    exe_member = next(
+                        (m for m in zf.namelist() if Path(m).name.lower() == "wmaencoders.exe"),
+                        None,
+                    )
+                    if not exe_member:
+                        raise RuntimeError("WMAEncodeRS.exe was not found inside the downloaded archive.")
+                    dest.write_bytes(zf.read(exe_member))
+                return detect_audio_tools(self.app_root)
+            except Exception as exc:
+                last_err = str(exc)
+
+        raise RuntimeError(
+            f"Could not download WMAEncodeRS from GitHub ({last_err}). "
+            "Check your internet connection or manually download WMAEncodeRS-win-x64.zip from "
+            "https://github.com/MSIVST/WMAEncodeRS/releases and upload WMAEncodeRS.exe using the Install button."
+        )
