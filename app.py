@@ -25,7 +25,12 @@ from urllib.parse import urlparse
 
 from PIL import Image
 
-from core.face_pipeline import UV_LANDMARKS, generate_cyberface_textures
+from core.face_pipeline import (
+    UV_LANDMARKS,
+    extract_face_neck_rgb,
+    generate_cyberface_textures,
+    match_body_texture,
+)
 from core.iff_engine import CyberfaceIff
 from core.ros_engine import (
     ARCHETYPE_PRESETS,
@@ -329,6 +334,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                     base_body = cf.extract_role_image("body_arms")
                     base_ao = cf.extract_role_image("face_ao")
 
+                donor_path = body.get("body_donor_iff_path", "")
+                if donor_path and Path(donor_path).exists():
+                    donor_cf = CyberfaceIff.from_file(donor_path)
+                    donor_body = donor_cf.extract_role_image("body_arms")
+                    if donor_body is not None:
+                        base_body = donor_body
+
                 gen = generate_cyberface_textures(
                     front_photo=front_img,
                     side_photo=side_img,
@@ -344,6 +356,54 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "body_arms": _img_to_data_url(gen["body_arms"].convert("RGB")) if gen["body_arms"] else None,
                     "recommended_skin_tone": gen["recommended_skin_tone"],
                     "skin_rgb": gen["skin_rgb"],
+                })
+                return
+
+            if parsed.path in ("/api/preview-body-only", "/api/patch-body-only"):
+                game_dir = Path(body.get("game_dir", ""))
+                cf_id = int(body.get("cf_id", 0) or 0)
+                target_iff = game_dir / f"png{cf_id:04d}.iff" if (cf_id >= 1 and game_dir.exists()) else Path(body.get("base_iff_path", ""))
+                if not target_iff.exists():
+                    self._send_json({"error": f"Cyberface file not found: {target_iff}. Check your CF ID or Base Cyberface."}, status=404)
+                    return
+
+                cf = CyberfaceIff.from_file(target_iff)
+                face_diff = cf.extract_role_image("face_diffuse")
+                base_body = cf.extract_role_image("body_arms")
+
+                donor_path = body.get("body_donor_iff_path", "")
+                if donor_path and Path(donor_path).exists():
+                    donor_cf = CyberfaceIff.from_file(donor_path)
+                    donor_body = donor_cf.extract_role_image("body_arms")
+                    if donor_body is not None:
+                        base_body = donor_body
+
+                if base_body is None:
+                    self._send_json({"error": f"No body_arms texture found in {target_iff.name}."}, status=400)
+                    return
+
+                target_rgb = extract_face_neck_rgb(face_diff) if face_diff is not None else (130.0, 92.0, 66.0)
+                fp = body.get("face_params", {})
+                new_body = match_body_texture(
+                    base_body,
+                    target_rgb,
+                    remove_tattoos=bool(fp.get("remove_tattoos", True)),
+                    tattoo_mode=str(fp.get("tattoo_mode") or "auto"),
+                    body_brightness=float(fp.get("body_brightness", 1.0)),
+                    body_warmth=float(fp.get("body_warmth", 0.0)),
+                    body_contrast=float(fp.get("body_contrast", 1.0)),
+                    body_saturation=float(fp.get("body_saturation", 1.0)),
+                )
+                if parsed.path == "/api/patch-body-only":
+                    cf.replace_role_image("body_arms", new_body)
+                    cf.save(target_iff)
+
+                self._send_json({
+                    "ok": True,
+                    "iff_name": target_iff.name,
+                    "face_diffuse_rgb": _img_to_data_url(face_diff.convert("RGB")) if face_diff else None,
+                    "body_arms": _img_to_data_url(new_body.convert("RGB")),
+                    "neck_rgb": [round(v, 1) for v in target_rgb],
                 })
                 return
 
@@ -375,12 +435,19 @@ class StudioHandler(BaseHTTPRequestHandler):
                     cf = CyberfaceIff.from_file(base_iff_path)
                     front_img = _data_url_to_img(front_b64)
                     side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+                    base_body_img = cf.extract_role_image("body_arms")
+                    donor_path = body.get("body_donor_iff_path", "")
+                    if donor_path and Path(donor_path).exists():
+                        donor_cf = CyberfaceIff.from_file(donor_path)
+                        donor_body = donor_cf.extract_role_image("body_arms")
+                        if donor_body is not None:
+                            base_body_img = donor_body
                     gen = generate_cyberface_textures(
                         front_photo=front_img,
                         side_photo=side_img,
                         base_diffuse=cf.extract_role_image("face_diffuse"),
                         base_normal=cf.extract_role_image("face_normal"),
-                        base_body=cf.extract_role_image("body_arms"),
+                        base_body=base_body_img,
                         base_ao=cf.extract_role_image("face_ao"),
                         params=body.get("face_params", {}),
                     )

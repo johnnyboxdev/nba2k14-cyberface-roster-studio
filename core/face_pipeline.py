@@ -549,65 +549,242 @@ def _enhance_green_normal_map(
     return Image.merge("RGBA", (r, g, b, a))
 
 
+def _estimate_body_clean_skin(body_rgb: Image.Image) -> tuple[float, float, float]:
+    """
+    Estimate true bare-skin RGB on an NBA 2K14 body_arms texture even if BOTH arms have tattoos.
+    Samples the upper body/arms (y=8%..64%), favors warm skin hues (R >= G >= B-4), and takes
+    the 60th..86th luminance percentile so dark tattoo ink never drags clean_rgb down
+    (which previously caused over-brightened bodies!).
+    """
+    w, h = body_rgb.size
+    crop = body_rgb.crop((int(w * 0.06), int(h * 0.08), int(w * 0.94), int(h * 0.64)))
+    # Downsample slightly for speed
+    small = crop.resize((min(160, crop.width), min(110, crop.height)), Image.Resampling.BILINEAR)
+    px = list(small.getdata())
+    warm = [c for c in px if c[0] >= c[1] - 2 and c[1] >= c[2] - 6 and (c[0] + c[1] + c[2]) > 75]
+    pool = warm if len(warm) >= 120 else px
+    if not pool:
+        return (140.0, 100.0, 74.0)
+    pool.sort(key=lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])
+    n = len(pool)
+    lo, hi = int(n * 0.58), max(int(n * 0.86), int(n * 0.58) + 1)
+    band = pool[lo:hi]
+    return (
+        sum(c[0] for c in band) / len(band),
+        sum(c[1] for c in band) / len(band),
+        sum(c[2] for c in band) / len(band),
+    )
+
+
+def _normalized_inpaint_tattoos(
+    body_rgb: Image.Image,
+    tattoo_mask: Image.Image,
+    clean_rgb: tuple[float, float, float],
+    blur_radius: float = 20.0,
+) -> Image.Image:
+    """
+    Reconstruct tattoo-covered skin using normalized convolution:
+      reconstructed = blur(body * keep_mask) / blur(keep_mask)
+    Unlike naive blurring (which smears black ink into dark gray bruises), this averages ONLY
+    clean bare-skin pixels around the tattoo, smoothly blending toward clean_rgb across wide sleeves.
+    """
+    w, h = body_rgb.size
+    keep_mask = ImageOps.invert(tattoo_mask)  # 255 = clean skin, 0 = tattoo
+
+    # Zero out tattoo pixels in a copy before blurring
+    zero_img = Image.new("RGB", (w, h), (0, 0, 0))
+    clean_only = Image.composite(body_rgb, zero_img, keep_mask)
+
+    num_blur = clean_only.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    den_blur = keep_mask.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    # Secondary wider field for huge full-sleeve regions where den_blur approaches 0
+    wide_r = blur_radius * 2.2
+    num_wide = clean_only.filter(ImageFilter.GaussianBlur(radius=wide_r))
+    den_wide = keep_mask.filter(ImageFilter.GaussianBlur(radius=wide_r))
+
+    out = body_rgb.copy()
+    opx = out.load()
+    tpx = tattoo_mask.load()
+    npx = num_blur.load()
+    dpx = den_blur.load()
+    nwpx = num_wide.load()
+    dwpx = den_wide.load()
+    cr, cg, cb = clean_rgb
+
+    for y in range(h):
+        for x in range(w):
+            mv = tpx[x, y]
+            if mv == 0:
+                continue
+            alpha = mv / 255.0
+            d1 = dpx[x, y] / 255.0
+            d2 = dwpx[x, y] / 255.0
+            if d1 > 0.14:
+                rr = npx[x, y][0] / d1
+                rg = npx[x, y][1] / d1
+                rb = npx[x, y][2] / d1
+            elif d2 > 0.08:
+                rr = nwpx[x, y][0] / d2
+                rg = nwpx[x, y][1] / d2
+                rb = nwpx[x, y][2] / d2
+            else:
+                rr, rg, rb = cr, cg, cb
+
+            # Gently anchor very wide sleeves toward clean_rgb (keeps realistic skin tone, zero gray tint)
+            if d1 < 0.25:
+                anchor = min(0.55, (0.25 - d1) * 2.0)
+                rr = rr * (1.0 - anchor) + cr * anchor
+                rg = rg * (1.0 - anchor) + cg * anchor
+                rb = rb * (1.0 - anchor) + cb * anchor
+
+            # Subtle pore micro-grain so scrubbed arms look like natural skin, not plastic
+            grain = ((((x * 41 + y * 83) ^ (x * y)) & 3) - 1) * 1.4
+            rr = max(0.0, min(255.0, rr + grain))
+            rg = max(0.0, min(255.0, rg + grain))
+            rb = max(0.0, min(255.0, rb + grain))
+
+            orig = opx[x, y]
+            opx[x, y] = (
+                int(round(orig[0] * (1.0 - alpha) + rr * alpha)),
+                int(round(orig[1] * (1.0 - alpha) + rg * alpha)),
+                int(round(orig[2] * (1.0 - alpha) + rb * alpha)),
+            )
+    return out
+
+
+def extract_face_neck_rgb(face_diffuse: Image.Image) -> tuple[float, float, float]:
+    """Sample lower-neck skin tone from an existing 512x512 face_diffuse for Body-Only patching."""
+    rgb = face_diffuse.convert("RGBA").resize((UV_SIZE, UV_SIZE), Image.Resampling.BILINEAR)
+    neck = _sample_region_rgb(rgb, (48, 435, 464, 502))
+    # Fallback to 90% of cheek RGB if neck area is somehow black/invalid
+    if sum(neck) < 45.0:
+        cheek = _estimate_skin_rgb(rgb)
+        return (cheek[0] * 0.90, cheek[1] * 0.89, cheek[2] * 0.89)
+    return neck
+
+
 def match_body_texture(
     base_body: Image.Image,
     target_skin_rgb: tuple[float, float, float],
     remove_tattoos: bool = True,
+    tattoo_mode: str | None = None,
+    body_brightness: float = 1.0,
+    body_warmth: float = 0.0,
+    body_contrast: float = 1.0,
+    body_saturation: float = 1.0,
 ) -> Image.Image:
     """
-    Color-match the NBA 2K14 body/arms/hands DXT1 texture to the user's face skin tone,
-    and optionally remove existing arm tattoos (such as Kobe's right-arm tattoos).
+    Color-match the NBA 2K14 body/arms/hands DXT1 texture to the user's face/neck skin tone,
+    clean built-in tattoos (including dual-arm sleeves & chest ink), and apply optional manual
+    body tone adjustments (brightness, warmth, contrast, saturation).
     """
     body = base_body.convert("RGB")
     w, h = body.size
 
-    # Sample clean skin from left arm / torso region (x=10..42% of width, y=18..62% of height)
-    clean_box = (int(w * 0.12), int(h * 0.22), int(w * 0.40), int(h * 0.56))
-    clean_rgb = _sample_region_rgb(body.convert("RGBA"), clean_box)
+    # Resolve tattoo cleanup mode ("off" | "auto" | "deep")
+    mode = (tattoo_mode or ("auto" if remove_tattoos else "off")).strip().lower()
+    if mode not in ("off", "auto", "deep"):
+        mode = "auto" if remove_tattoos else "off"
 
-    if remove_tattoos:
-        # NBA 2K14 body UV is horizontally symmetric across the torso/arms:
-        # Mirror clean left-side arm region over the tattooed right-arm area (x=55%..95%, y=12%..67%)
-        # and also suppress any dark ink marks on either arm.
-        mirrored = ImageOps.mirror(body)
-        right_arm_mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(right_arm_mask).rectangle((int(w * 0.56), int(h * 0.14), int(w * 0.94), int(h * 0.67)), fill=255)
-        right_arm_mask = right_arm_mask.filter(ImageFilter.GaussianBlur(radius=10))
-        # Choose whichever half has cleaner (higher average luminance / less dark ink) skin
-        left_lum = sum(_sample_region_rgb(body.convert("RGBA"), (int(w * 0.10), int(h * 0.18), int(w * 0.42), int(h * 0.62)))) / 3.0
-        right_lum = sum(_sample_region_rgb(body.convert("RGBA"), (int(w * 0.58), int(h * 0.18), int(w * 0.90), int(h * 0.62)))) / 3.0
-        if left_lum >= right_lum:
-            body = Image.composite(mirrored, body, right_arm_mask)
-        else:
-            left_arm_mask = ImageOps.mirror(right_arm_mask)
-            body = Image.composite(mirrored, body, left_arm_mask)
+    # Sample true bare skin using upper-quartile warm pixels (immune to dark tattoo skew!)
+    clean_rgb = _estimate_body_clean_skin(body)
+    clean_lum = 0.299 * clean_rgb[0] + 0.587 * clean_rgb[1] + 0.114 * clean_rgb[2]
+    clean_rb = clean_rgb[0] - clean_rgb[2]
+    clean_rg = clean_rgb[0] - clean_rgb[1]
 
-        # Gentle residual dark-ink cleanup on upper/mid arms (preserving hands/fingers below 68%)
-        blur_ref = body.filter(ImageFilter.GaussianBlur(radius=max(8, w // 32)))
+    if mode in ("auto", "deep"):
+        # Step 1: Mirror cleaner arm half onto tattoo-heavier arm half (fast & preserves real muscle shading
+        # whenever at least one arm is clean, e.g., Kobe Bryant).
+        def _ink_fraction(box: tuple[int, int, int, int]) -> float:
+            crop = body.crop(box)
+            px = list(crop.getdata())
+            if not px:
+                return 0.0
+            ink = 0
+            for r, g, b in px:
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                if lum < clean_lum * 0.74 or (r - b) < clean_rb * 0.45:
+                    ink += 1
+            return ink / float(len(px))
+
+        left_ink = _ink_fraction((int(w * 0.08), int(h * 0.12), int(w * 0.44), int(h * 0.66)))
+        right_ink = _ink_fraction((int(w * 0.56), int(h * 0.12), int(w * 0.92), int(h * 0.66)))
+
+        # Only mirror if one side is meaningfully cleaner than the other
+        if abs(left_ink - right_ink) > 0.015:
+            mirrored = ImageOps.mirror(body)
+            arm_mask = Image.new("L", (w, h), 0)
+            if left_ink <= right_ink:
+                ImageDraw.Draw(arm_mask).rectangle((int(w * 0.55), int(h * 0.10), int(w * 0.96), int(h * 0.68)), fill=255)
+            else:
+                ImageDraw.Draw(arm_mask).rectangle((int(w * 0.04), int(h * 0.10), int(w * 0.45), int(h * 0.68)), fill=255)
+            arm_mask = arm_mask.filter(ImageFilter.GaussianBlur(radius=10))
+            body = Image.composite(mirrored, body, arm_mask)
+
+        # Step 2: Normalized-convolution tattoo scrubber across torso, chest, shoulders & BOTH arms
+        # (preserves hands, palms & fingers below y=68%!)
+        deep = (mode == "deep")
+        local_ref = body.filter(ImageFilter.GaussianBlur(radius=max(12, w // 22)))
         bpx = body.load()
-        rpx = blur_ref.load()
-        clean_lum = 0.299 * clean_rgb[0] + 0.587 * clean_rgb[1] + 0.114 * clean_rgb[2]
-        for y in range(int(h * 0.14), int(h * 0.67)):
-            for x in range(w):
-                cr, cg, cb = bpx[x, y]
-                rr, rg, rb = rpx[x, y]
-                lum_c = 0.299 * cr + 0.587 * cg + 0.114 * cb
-                lum_r = 0.299 * rr + 0.587 * rg + 0.114 * rb
-                if lum_r - lum_c > 16.0 and lum_c < clean_lum * 0.72:
-                    bpx[x, y] = (
-                        int(round(rr * 0.7 + clean_rgb[0] * 0.3)),
-                        int(round(rg * 0.7 + clean_rgb[1] * 0.3)),
-                        int(round(rb * 0.7 + clean_rgb[2] * 0.3)),
-                    )
+        rpx = local_ref.load()
+        tmask = Image.new("L", (w, h), 0)
+        tpx = tmask.load()
 
-    # Shift overall RGB gain from base clean_rgb -> target_skin_rgb
+        y_start = int(h * (0.02 if deep else 0.06))
+        y_end = int(h * 0.68)
+        lum_abs_thresh = clean_lum * (0.83 if deep else 0.72)
+        lum_rel_drop = 9.0 if deep else 14.0
+        rb_min = clean_rb * (0.58 if deep else 0.38)
+        rg_dev_max = 12.0 if deep else 18.0
+
+        for y in range(y_start, y_end):
+            for x in range(w):
+                r, g, b = bpx[x, y]
+                rr, rg, rb = rpx[x, y]
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                ref_lum = 0.299 * rr + 0.587 * rg + 0.114 * rb
+                is_dark_ink = (lum < lum_abs_thresh) or (ref_lum - lum > lum_rel_drop and lum < clean_lum * 0.90)
+                is_colored_ink = ((r - b) < rb_min and lum < clean_lum * 0.92) or (
+                    abs((r - g) - clean_rg) > rg_dev_max and lum < clean_lum * 0.90
+                )
+                if is_dark_ink or is_colored_ink:
+                    tpx[x, y] = 255
+
+        # Dilate & feather tattoo mask so dark outlines and ink edges are 100% covered
+        tmask = tmask.filter(ImageFilter.MaxFilter(size=7 if deep else 5))
+        tmask = tmask.filter(ImageFilter.GaussianBlur(radius=4.5 if deep else 3.0))
+        body = _normalized_inpaint_tattoos(
+            body,
+            tmask,
+            clean_rgb=clean_rgb,
+            blur_radius=max(16.0, w / 22.0) if deep else max(12.0, w / 30.0),
+        )
+        # Re-estimate bare skin after tattoo removal so color-match ratio is exact
+        clean_rgb = _estimate_body_clean_skin(body)
+
+    # Step 3: Shift overall RGB gain from base bare skin -> target_skin_rgb (wider clamp handles very pale/dark donors!)
     r, g, b = body.split()
     out_ch = []
     for ch, s, t in ((r, clean_rgb[0], target_skin_rgb[0]), (g, clean_rgb[1], target_skin_rgb[1]), (b, clean_rgb[2], target_skin_rgb[2])):
-        ratio = max(0.55, min(1.85, t / max(15.0, s)))
+        ratio = max(0.35, min(2.20, t / max(15.0, s)))
         lut = [max(0, min(255, int(round(i * ratio)))) for i in range(256)]
         out_ch.append(ch.point(lut))
     matched = Image.merge("RGB", tuple(out_ch))
+
+    # Step 4: Apply user's manual Body Texture fine-tuning (Brightness, Contrast, Saturation, Warmth)
+    if abs(body_brightness - 1.0) > 0.005:
+        matched = ImageEnhance.Brightness(matched).enhance(max(0.35, min(1.8, body_brightness)))
+    if abs(body_contrast - 1.0) > 0.005:
+        matched = ImageEnhance.Contrast(matched).enhance(max(0.5, min(1.6, body_contrast)))
+    if abs(body_saturation - 1.0) > 0.005:
+        matched = ImageEnhance.Color(matched).enhance(max(0.3, min(1.8, body_saturation)))
+    if abs(body_warmth) > 0.01:
+        mr, mg, mb = matched.split()
+        r_lut = [max(0, min(255, int(round(i + body_warmth * 16)))) for i in range(256)]
+        g_lut = [max(0, min(255, int(round(i + body_warmth * 5)))) for i in range(256)]
+        b_lut = [max(0, min(255, int(round(i - body_warmth * 12)))) for i in range(256)]
+        matched = Image.merge("RGB", (mr.point(r_lut), mg.point(g_lut), mb.point(b_lut)))
+
     return matched.convert("RGBA")
 
 
@@ -688,6 +865,11 @@ def generate_cyberface_textures(
     auto_stretch_uv = bool(params.get("auto_stretch_uv", True))
     seamless_fix = bool(params.get("seamless_fix", True))
     remove_tattoos = bool(params.get("remove_tattoos", True))
+    tattoo_mode = str(params.get("tattoo_mode") or ("auto" if remove_tattoos else "off"))
+    body_brightness = float(params.get("body_brightness", 1.0))
+    body_warmth = float(params.get("body_warmth", 0.0))
+    body_contrast = float(params.get("body_contrast", 1.0))
+    body_saturation = float(params.get("body_saturation", 1.0))
     warmth = float(params.get("warmth", 0.0))
     brightness = float(params.get("brightness", 1.0))
     contrast = float(params.get("contrast", 1.02))
@@ -808,9 +990,18 @@ def generate_cyberface_textures(
         detail_strength=normal_detail,
     )
 
-    # 9. Color-match body/arms texture to the EXACT neck seam RGB and optionally remove base player's tattoos
+    # 9. Color-match body/arms texture to the EXACT neck seam RGB, scrub tattoos & apply user body tone tuning
     body_arms = (
-        match_body_texture(base_body, body_target_rgb, remove_tattoos=remove_tattoos)
+        match_body_texture(
+            base_body,
+            body_target_rgb,
+            remove_tattoos=remove_tattoos,
+            tattoo_mode=tattoo_mode,
+            body_brightness=body_brightness,
+            body_warmth=body_warmth,
+            body_contrast=body_contrast,
+            body_saturation=body_saturation,
+        )
         if base_body is not None
         else None
     )

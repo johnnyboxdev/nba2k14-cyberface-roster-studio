@@ -625,6 +625,7 @@ async function scanFolders() {
     }
 
     renderBaseHeadshapesDropdown($("baseIffFilter") ? $("baseIffFilter").value : "");
+    renderBodyDonorDropdown($("bodyDonorSearch") ? $("bodyDonorSearch").value : "");
     if ($("baseIffSelect").value) {
       await loadBaseGhost($("baseIffSelect").value);
       if (state.frontPhotoDataUrl) generatePreview();
@@ -720,6 +721,31 @@ function renderBaseHeadshapesDropdown(query = "") {
 
   if (prevBase && filtered.some((b) => b.path === prevBase)) {
     baseSel.value = prevBase;
+  }
+}
+
+function renderBodyDonorDropdown(query = "") {
+  const donorSel = $("bodyDonorIffSelect");
+  if (!donorSel) return;
+  const all = state.scan?.available_bases || [];
+  const prevVal = donorSel.value;
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter((b) =>
+        (b.name || "").toLowerCase().includes(q) ||
+        (b.file || "").toLowerCase().includes(q) ||
+        (b.id || "").toLowerCase().includes(q)
+      )
+    : all;
+
+  const opts = [`<option value="">Same as Base Cyberface (Default)</option>`];
+  for (const b of filtered) {
+    const star = b.recommended ? "★ " : "";
+    opts.push(`<option value="${b.path}">${star}${b.name} (${b.file})</option>`);
+  }
+  donorSel.innerHTML = opts.join("");
+  if (prevVal && filtered.some((b) => b.path === prevVal)) {
+    donorSel.value = prevVal;
   }
 }
 
@@ -1346,6 +1372,7 @@ function syncFaceToggleStates() {
 }
 
 function getFaceParams() {
+  const tattooMode = $("tattooModeSelect") ? $("tattooModeSelect").value : "auto";
   return {
     front_scale_x: parseFloat($("frontScaleX").value),
     front_scale_y: parseFloat($("frontScaleY").value),
@@ -1364,7 +1391,12 @@ function getFaceParams() {
     seamless_fix: $("seamlessFixCheck") ? $("seamlessFixCheck").checked : true,
     full_uv_mode: $("fullUvModeCheck").checked,
     bald_mode: $("baldModeCheck").checked,
-    remove_tattoos: $("removeTattoosCheck").checked,
+    remove_tattoos: tattooMode !== "off",
+    tattoo_mode: tattooMode,
+    body_brightness: parseFloat($("bodyBrightness")?.value ?? "1.00"),
+    body_warmth: parseFloat($("bodyWarmth")?.value ?? "0.00"),
+    body_contrast: parseFloat($("bodyContrast")?.value ?? "1.00"),
+    body_saturation: parseFloat($("bodySaturation")?.value ?? "1.00"),
   };
 }
 
@@ -1517,6 +1549,7 @@ async function generatePreview() {
         front_photo: state.frontPhotoDataUrl,
         side_photo: state.sidePhotoDataUrl,
         base_iff_path: $("baseIffSelect").value,
+        body_donor_iff_path: $("bodyDonorIffSelect")?.value || "",
         face_params: getFaceParams(),
       }),
     });
@@ -1548,6 +1581,71 @@ async function generatePreview() {
     btn.disabled = false;
     btn.textContent = "Generate Cyberface Preview";
   }
+}
+
+async function runBodyOnlyAction(savePatch = false) {
+  const cfId = parseInt($("cfIdInput")?.value || "0", 10);
+  const btn = savePatch ? $("patchBodyOnlyBtn") : $("previewBodyOnlyBtn");
+  const origText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = savePatch ? "Patching .iff..." : "Previewing...";
+  }
+  try {
+    const res = await fetch(savePatch ? "/api/patch-body-only" : "/api/preview-body-only", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        game_dir: $("gameDirInput").value.trim(),
+        cf_id: cfId,
+        base_iff_path: $("baseIffSelect").value,
+        body_donor_iff_path: $("bodyDonorIffSelect")?.value || "",
+        face_params: getFaceParams(),
+      }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (data.face_diffuse_rgb && !state.frontPhotoDataUrl) {
+      $("generatedDiffuseImg").src = data.face_diffuse_rgb;
+      $("generatedDiffuseImg").style.display = "block";
+      $("diffusePreviewBox").querySelector(".placeholder-text").style.display = "none";
+    }
+    if (data.body_arms) {
+      $("generatedBodyImg").src = data.body_arms;
+      $("generatedBodyImg").style.display = "inline-block";
+      $("bodyEmpty").style.display = "none";
+    }
+    if (savePatch) {
+      showToast(`Patched body texture inside ${data.iff_name}!`);
+    } else {
+      showToast(`Body preview matched to ${data.iff_name}'s face!`);
+    }
+  } catch (err) {
+    showToast((savePatch ? "Body patch failed: " : "Body preview failed: ") + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
+
+function resetBodyControls(triggerRefresh = true) {
+  if ($("tattooModeSelect")) $("tattooModeSelect").value = "auto";
+  if ($("bodyDonorSearch")) $("bodyDonorSearch").value = "";
+  renderBodyDonorDropdown("");
+  if ($("bodyDonorIffSelect")) $("bodyDonorIffSelect").value = "";
+  const bodyDefaults = [
+    ["bodyBrightness", "valBodyBrightness", "1.00", "1.00"],
+    ["bodyWarmth", "valBodyWarmth", "0", "0.00"],
+    ["bodyContrast", "valBodyContrast", "1.00", "1.00"],
+    ["bodySaturation", "valBodySaturation", "1.00", "1.00"],
+  ];
+  for (const [id, valId, val, label] of bodyDefaults) {
+    if ($(id)) $(id).value = val;
+    if ($(valId)) $(valId).textContent = label;
+  }
+  if (triggerRefresh && state.frontPhotoDataUrl) generatePreview();
 }
 
 function updateCfFilenamePreview() {
@@ -1622,6 +1720,7 @@ async function runImport() {
       game_dir: $("gameDirInput").value.trim(),
       ros_path: $("rosPathInput").value.trim(),
       base_iff_path: $("baseIffSelect").value,
+      body_donor_iff_path: $("bodyDonorIffSelect")?.value || "",
       cf_id: parseInt($("cfIdInput").value || "9001", 10),
       front_photo: state.frontPhotoDataUrl,
       side_photo: state.sidePhotoDataUrl,
@@ -1738,6 +1837,7 @@ function resetPlayerForm(goToFaceTab = true) {
     if ($(id)) $(id).value = val;
     if ($(valId)) $(valId).textContent = label;
   }
+  resetBodyControls(false);
 
   // Clear generated face preview boxes
   if ($("generatedDiffuseImg")) { $("generatedDiffuseImg").src = ""; $("generatedDiffuseImg").style.display = "none"; }
@@ -1855,7 +1955,7 @@ function setupEventListeners() {
     if (state.frontPhotoDataUrl) generatePreview();
   });
 
-  for (const id of ["autoStretchUvCheck", "seamlessFixCheck", "fullUvModeCheck", "baldModeCheck", "removeTattoosCheck"]) {
+  for (const id of ["autoStretchUvCheck", "seamlessFixCheck", "fullUvModeCheck", "baldModeCheck"]) {
     const el = $(id);
     if (!el) continue;
     el.addEventListener("change", () => {
@@ -1864,6 +1964,39 @@ function setupEventListeners() {
     });
   }
   syncFaceToggleStates();
+
+  if ($("tattooModeSelect")) {
+    $("tattooModeSelect").addEventListener("change", () => {
+      if (state.frontPhotoDataUrl) generatePreview();
+      else if ($("generatedBodyImg")?.style.display !== "none") runBodyOnlyAction(false);
+    });
+  }
+  if ($("bodyDonorSearch")) {
+    $("bodyDonorSearch").addEventListener("input", (e) => {
+      renderBodyDonorDropdown(e.target.value);
+    });
+  }
+  if ($("bodyDonorIffSelect")) {
+    $("bodyDonorIffSelect").addEventListener("change", () => {
+      if (state.frontPhotoDataUrl) generatePreview();
+      else if ($("generatedBodyImg")?.style.display !== "none") runBodyOnlyAction(false);
+    });
+  }
+  if ($("resetBodyBtn")) {
+    $("resetBodyBtn").addEventListener("click", () => {
+      resetBodyControls(true);
+      if (!state.frontPhotoDataUrl && $("generatedBodyImg")?.style.display !== "none") {
+        runBodyOnlyAction(false);
+      }
+      showToast("Body texture controls reset to defaults.");
+    });
+  }
+  if ($("previewBodyOnlyBtn")) {
+    $("previewBodyOnlyBtn").addEventListener("click", () => runBodyOnlyAction(false));
+  }
+  if ($("patchBodyOnlyBtn")) {
+    $("patchBodyOnlyBtn").addEventListener("click", () => runBodyOnlyAction(true));
+  }
 
   $("frontPhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "front"));
   $("sidePhotoInput").addEventListener("change", (e) => handlePhotoUpload(e.target.files[0], "side"));
@@ -1894,11 +2027,25 @@ function setupEventListeners() {
     ["sideBlend", "valSideBlend", (v) => `${Math.round(Number(v) * 100)}%`, false],
     ["sideOffX", "valSideOffX", (v) => v, false],
     ["sideOffY", "valSideOffY", (v) => v, false],
+    ["bodyBrightness", "valBodyBrightness", (v) => Number(v).toFixed(2), false],
+    ["bodyWarmth", "valBodyWarmth", (v) => Number(v).toFixed(2), false],
+    ["bodyContrast", "valBodyContrast", (v) => Number(v).toFixed(2), false],
+    ["bodySaturation", "valBodySaturation", (v) => Number(v).toFixed(2), false],
   ];
   for (const [id, valId, fmt, redraw] of sliderBindings) {
-    $(id).addEventListener("input", (e) => {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener("input", (e) => {
       $(valId).textContent = fmt(e.target.value);
       if (redraw) drawAlignCanvas();
+    });
+  }
+  for (const id of ["bodyBrightness", "bodyWarmth", "bodyContrast", "bodySaturation"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener("change", () => {
+      if (state.frontPhotoDataUrl) generatePreview();
+      else if ($("generatedBodyImg")?.style.display !== "none") runBodyOnlyAction(false);
     });
   }
 

@@ -104,10 +104,6 @@
               <span><strong>Bald Scalp Mode</strong> (smooth custom bald dome &amp; remove base hair/beard)</span>
             </label>
             <label class="checkbox-label">
-              <input type="checkbox" id="removeTattoosCheck" checked />
-              <span><strong>Remove Base Arm Tattoos</strong> &amp; match arm/body skin tone</span>
-            </label>
-            <label class="checkbox-label">
               <input type="checkbox" id="ghostOverlayCheck" checked />
               <span>Show UV Landmark Guide &amp; Base Ghost on Canvas</span>
             </label>
@@ -162,6 +158,53 @@
                 <input type="checkbox" id="sideFacingRight" checked />
                 <span>Side photo is facing right (uncheck if facing left)</span>
               </label>
+            </div>
+
+            <div id="bodyControlsBox" style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(148,163,184,0.18);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                <h3 style="margin:0;">💪 Body Texture &amp; Tattoo Cleanup</h3>
+                <button id="resetBodyBtn" type="button" class="btn-chip" style="padding:3px 9px; font-size:11px;">↺ Reset Body</button>
+              </div>
+
+              <div class="field-group" style="margin-bottom:8px;">
+                <label for="tattooModeSelect" style="font-size:12px;">Built-In Tattoo Removal</label>
+                <select id="tattooModeSelect">
+                  <option value="auto" selected>Auto Clean (Mirror Clean Arm + Scrub Ink)</option>
+                  <option value="deep">Deep Scrub (Remove Both Arms, Shoulders &amp; Chest Tattoos)</option>
+                  <option value="off">Off — Keep Base Player's Tattoos</option>
+                </select>
+              </div>
+
+              <div class="field-group" style="margin-bottom:10px;">
+                <label for="bodyDonorIffSelect" style="font-size:12px;">Clean Body Texture Donor <small style="opacity:0.75;">(Optional — swap out a tattooed body while keeping your Base Head!)</small></label>
+                <input type="text" id="bodyDonorSearch" placeholder="Filter clean body donor (e.g. Ray Allen, Steve Nash, Tony Parker, png0195)..." autocomplete="off" style="margin-bottom:4px;" />
+                <select id="bodyDonorIffSelect">
+                  <option value="">Same as Base Cyberface (Default)</option>
+                </select>
+              </div>
+
+              <div class="slider-grid">
+                <label>Body Brightness <span id="valBodyBrightness">1.00</span>
+                  <input type="range" id="bodyBrightness" min="0.45" max="1.55" step="0.02" value="1.00" />
+                </label>
+                <label>Body Warmth <span id="valBodyWarmth">0.00</span>
+                  <input type="range" id="bodyWarmth" min="-1.5" max="1.5" step="0.05" value="0" />
+                </label>
+                <label>Body Contrast <span id="valBodyContrast">1.00</span>
+                  <input type="range" id="bodyContrast" min="0.60" max="1.45" step="0.02" value="1.00" />
+                </label>
+                <label>Body Saturation <span id="valBodySaturation">1.00</span>
+                  <input type="range" id="bodySaturation" min="0.50" max="1.50" step="0.02" value="1.00" />
+                </label>
+              </div>
+
+              <div class="btn-row" style="margin-top:8px; gap:6px;">
+                <button id="previewBodyOnlyBtn" type="button" class="btn btn-secondary" style="font-size:12px; padding:7px 10px;" title="Preview adjusted body matched to the existing player's face (using current CF ID) without re-uploading a selfie">👁️ Preview Existing CF Body</button>
+                <button id="patchBodyOnlyBtn" type="button" class="btn btn-secondary" style="font-size:12px; padding:7px 10px; border-color:#38bdf8; color:#bae6fd;" title="Save ONLY the adjusted body texture into the existing pngXXXX.iff (uses CF ID from Import tab)">💪 Patch Existing CF Body Only</button>
+              </div>
+              <small class="hint" style="display:block; margin-top:6px; font-size:11px; opacity:0.8;">
+                Tip: Slide <strong>Body Brightness</strong> left (e.g. 0.80–0.90) if arms/chest look too light vs. the face. If legs also look too light in-game, lower <strong>Skin Tone (0–5)</strong> on the Player DNA tab.
+              </small>
             </div>
           </div>
 
