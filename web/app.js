@@ -10,6 +10,7 @@ const state = {
   ratings: {},
   tendencies: {},
   signatureSkills: [3, 6, 7, 21, 37],
+  gear: {},
   dunkPackages: [4, 12, 16, 13, 35, 25, 3, 23, 42, 36, 24, 34, 39, 47, 41],
   dunksEditedManually: false,
   selectedDnaPlayer: null,
@@ -83,11 +84,13 @@ async function init() {
   buildRatingsUI();
   buildTendenciesUI();
   buildSigSkillsUI();
+  buildGearUI();
   buildDunkSlotsUI();
   buildStarAnimShortcutsUI();
   applyArchetype("all_around_star");
   applyTendencyPreset("all_around_star");
   applySigSkillPreset("all_around_star");
+  applyGearPreset("clean");
   setupCanvasInteraction();
   setupEventListeners();
   drawAlignCanvas();
@@ -95,6 +98,116 @@ async function init() {
   drawJerseyCanvas();
 
   await scanFolders();
+}
+
+const GEAR_SELECT_MAP = [
+  ["headband", "headband"],
+  ["headband_logo", "headband_logo"],
+  ["left_arm_sleeve", "arm_sleeve"],
+  ["right_arm_sleeve", "arm_sleeve"],
+  ["left_arm_band", "left_arm_band"],
+  ["right_arm_band", "right_arm_band"],
+  ["compression_shorts", "compression_shorts"],
+  ["padded_shorts", "padded_shorts"],
+  ["left_leg_sleeve", "left_leg_sleeve"],
+  ["right_leg_sleeve", "right_leg_sleeve"],
+  ["left_knee", "knee"],
+  ["right_knee", "knee"],
+  ["socks_length", "socks_length"],
+];
+const GEAR_CHECK_KEYS = ["left_finger_strap", "right_finger_strap", "left_ankle", "right_ankle"];
+
+function buildGearUI() {
+  const opts = state.config?.gear_options || {};
+  for (const [key, optGroup] of GEAR_SELECT_MAP) {
+    const sel = $(`gear_${key}`);
+    if (!sel) continue;
+    const list = opts[optGroup] || [];
+    sel.innerHTML = list.map((o) => `<option value="${o.value}">${o.label}</option>`).join("");
+    sel.addEventListener("change", () => {
+      state.gear[key] = parseInt(sel.value, 10);
+    });
+  }
+  for (const key of GEAR_CHECK_KEYS) {
+    const cb = $(`gear_${key}`);
+    if (!cb) continue;
+    cb.addEventListener("change", () => {
+      state.gear[key] = cb.checked ? 1 : 0;
+    });
+  }
+
+  const gBox = $("gogglesHeadshapeChips");
+  if (gBox) {
+    gBox.innerHTML = "";
+    for (const g of state.config?.goggles_headshapes || []) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-chip";
+      btn.title = `${g.file} — ${g.style}`;
+      btn.textContent = `🥽 ${g.name} — ${g.style}`;
+      btn.addEventListener("click", async () => {
+        const bases = state.scan?.available_bases || [];
+        const match = bases.find((b) => (b.file || "").toLowerCase() === g.file.toLowerCase() || String(b.id) === String(g.id));
+        if (!match) {
+          showToast(`${g.file} not found in your NBA 2K14 folder. Check your Game Folder path!`);
+          return;
+        }
+        if ($("baseIffFilter")) $("baseIffFilter").value = "";
+        renderBaseHeadshapesDropdown("");
+        $("baseIffSelect").value = match.path;
+        await loadBaseGhost(match.path);
+        if (state.frontPhotoDataUrl) generatePreview();
+        showToast(`Equipped 3D Goggles/Mask base: ${g.name} (${g.file})!`);
+      });
+      gBox.appendChild(btn);
+    }
+  }
+}
+
+function applyGear(gearObj) {
+  if (!gearObj) return;
+  for (const [key] of GEAR_SELECT_MAP) {
+    if (gearObj[key] == null) continue;
+    const val = parseInt(gearObj[key], 10);
+    state.gear[key] = val;
+    const sel = $(`gear_${key}`);
+    if (sel) {
+      // Only select if option exists; otherwise keep closest valid option
+      const hasOpt = Array.from(sel.options).some((o) => parseInt(o.value, 10) === val);
+      sel.value = hasOpt ? String(val) : sel.options[0]?.value ?? "0";
+      state.gear[key] = parseInt(sel.value, 10);
+    }
+  }
+  for (const key of GEAR_CHECK_KEYS) {
+    if (gearObj[key] == null) continue;
+    const v = gearObj[key] ? 1 : 0;
+    state.gear[key] = v;
+    const cb = $(`gear_${key}`);
+    if (cb) cb.checked = Boolean(v);
+  }
+}
+
+function applyGearPreset(presetKey) {
+  const preset = state.config?.gear_presets?.[presetKey];
+  if (!preset) return;
+  applyGear(preset);
+}
+
+function getGearSummary() {
+  const g = state.gear || {};
+  const parts = [];
+  if (g.headband) parts.push("Headband");
+  if (g.left_arm_sleeve || g.right_arm_sleeve) parts.push("Arm Sleeve/Band");
+  if (g.left_arm_band || g.right_arm_band) parts.push("Elbow/Forearm Band");
+  if (g.left_finger_strap || g.right_finger_strap) parts.push("Finger Strap");
+  if (g.padded_shorts) parts.push("Padded Shorts");
+  else if (g.compression_shorts === 0) parts.push("Bare Thighs/Retro");
+  if (g.left_leg_sleeve || g.right_leg_sleeve) parts.push("Leg Sleeves");
+  if (g.left_knee || g.right_knee) parts.push("Knee Pad/Brace");
+  if (g.left_ankle || g.right_ankle) parts.push("Ankle Braces");
+  const sockNames = { 1: "Short Socks", 2: "Med Socks", 3: "Med-Long Socks", 4: "High Retro Socks" };
+  parts.push(sockNames[g.socks_length] || "Short Socks");
+  return parts.join(", ");
 }
 
 function buildRatingsUI() {
@@ -505,6 +618,10 @@ async function copySelectedPlayerDna() {
       renderSigSkillsUI();
       copiedParts.push(`Badges (${state.signatureSkills.length})`);
     }
+    if ($("copyGearCheck")?.checked && dna.gear) {
+      applyGear(dna.gear);
+      copiedParts.push("Gear");
+    }
     $("dnaSourceBadge").textContent = `Copied: ${pl.name}`;
     updateAnimLabels();
     showToast(`Copied ${copiedParts.join(", ")} from ${pl.name}!`);
@@ -571,9 +688,12 @@ async function loadExistingCustomPlayer() {
       state.signatureSkills = p.signature_skills.filter((id) => id > 0).slice(0, 5);
       renderSigSkillsUI();
     }
+    if (p.gear) {
+      applyGear(p.gear);
+    }
     updateEstOvr();
     refreshImportSummary();
-    showToast(`Loaded ${p.first_name} ${p.last_name}'s full ratings, tendencies, badges & bio!`);
+    showToast(`Loaded ${p.first_name} ${p.last_name}'s full ratings, tendencies, badges, gear & bio!`);
   } catch (err) {
     showToast("Load player failed: " + err.message);
   }
@@ -1691,6 +1811,7 @@ function refreshImportSummary() {
     ["Announcer Voice", audioLabel],
     ["Estimated OVR", `${$("estOvr").textContent} (42 ratings + 58 tendencies)`],
     [`Badges (${sigNames.length}/5)`, sigSummary],
+    ["Gear & Accessories", getGearSummary()],
     ["Signature Animations", animSummary],
     ["Photos Loaded", state.frontPhotoDataUrl ? `Front: ✓ Ready | Side: ${state.sidePhotoDataUrl ? "✓ Ready" : "Optional"}` : (updatingExisting ? "Keeping existing cyberface (photo optional on update)" : "✗ Upload Front Photo in Step 1")],
     ["Base 3D Headshape", baseName],
@@ -1747,6 +1868,7 @@ async function runImport() {
         ratings: state.ratings,
         tendencies: state.tendencies,
         signature_skills: state.signatureSkills,
+        gear: state.gear,
         dunk_packages: state.dunksEditedManually ? state.dunkPackages : null,
         anim_shooting_pid: state.animShooting.pid,
         anim_moves_pid: state.animMoves.pid,
@@ -1881,6 +2003,7 @@ function resetPlayerForm(goToFaceTab = true) {
   applyArchetype("all_around_star");
   applyTendencyPreset("all_around_star");
   applySigSkillPreset("all_around_star");
+  applyGearPreset("clean");
   updateAnimLabels();
 
   // 3. Reset Tab 4 one-time fields while keeping your selected team & next CF ID
@@ -2090,6 +2213,12 @@ function setupEventListeners() {
       showToast("Cleared all 5 Signature Skill slots");
     });
   }
+  document.querySelectorAll(".btn-chip[data-gear-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyGearPreset(btn.dataset.gearPreset);
+      showToast(`Equipped ${btn.textContent} gear preset!`);
+    });
+  });
 
   // Player DNA Search & Copy
   $("dnaSearchInput").addEventListener("input", (e) => {

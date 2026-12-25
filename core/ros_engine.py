@@ -378,6 +378,203 @@ def _rgb_to_hex(r: int, g: int, b: int) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+# Verified NBA 2K14 .ROS Player Gear & Accessories bit-offsets (bit_offset_from_cur, nbits, allowed_max)
+GEAR_BIT_LAYOUT: dict[str, tuple[int, int, int]] = {
+    "headband":           (125 * 8 + 0, 1, 1),
+    "headband_logo":      (138 * 8 + 3, 3, 4),
+    "left_arm_sleeve":    (128 * 8 + 0, 3, 7),
+    "right_arm_sleeve":   (130 * 8 + 0, 3, 7),
+    "left_arm_band":      (127 * 8 + 1, 3, 5),
+    "right_arm_band":     (127 * 8 + 4, 3, 4),
+    "left_finger_strap":  (130 * 8 + 5, 1, 1),
+    "right_finger_strap": (131 * 8 + 0, 1, 1),
+    "compression_shorts": (129 * 8 + 6, 1, 1),
+    "padded_shorts":      (129 * 8 + 4, 1, 1),
+    "left_leg_sleeve":    (131 * 8 + 2, 3, 6),
+    "right_leg_sleeve":   (131 * 8 + 6, 3, 5),
+    "left_knee":          (132 * 8 + 1, 3, 5),
+    "right_knee":         (132 * 8 + 4, 3, 5),
+    "left_ankle":         (133 * 8 + 0, 1, 1),
+    "right_ankle":        (133 * 8 + 6, 1, 1),
+    "socks_length":       (133 * 8 + 1, 3, 4),
+}
+
+GEAR_OPTIONS: dict[str, list[dict[str, Any]]] = {
+    "headband": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Headband"},
+    ],
+    "headband_logo": [
+        {"value": 4, "label": "Front (Default)"},
+        {"value": 1, "label": "Left Side (LeBron / Pierce)"},
+        {"value": 3, "label": "Right Side (Z-Bo / Cousins)"},
+        {"value": 2, "label": "Back"},
+        {"value": 0, "label": "Upside Down (Jason Terry)"},
+    ],
+    "arm_sleeve": [
+        {"value": 0, "label": "None"},
+        {"value": 2, "label": "Classic Wristband (Wilt / West / Noah)"},
+        {"value": 4, "label": "Double Wristband / Forearm (Hakeem / Ewing)"},
+        {"value": 5, "label": "Shooter / Arm Sleeve (Melo / Wade / Rose)"},
+        {"value": 6, "label": "Padded Arm Sleeve (Chris Paul)"},
+        {"value": 7, "label": "Full Padded Sleeve + Band (LeBron)"},
+    ],
+    "left_arm_band": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Thin Forearm Band (Bosh / Hakeem)"},
+        {"value": 2, "label": "Bicep Band (Nene)"},
+        {"value": 3, "label": "MJ '86 Forearm Band"},
+        {"value": 4, "label": "Elbow / Upper Arm Band (MJ '98 / AI / Pierce)"},
+        {"value": 5, "label": "Elbow Pad (Kobe '01)"},
+    ],
+    "right_arm_band": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Thin Forearm Band"},
+        {"value": 2, "label": "Bicep Band (David West / Pippen)"},
+        {"value": 3, "label": "Forearm Band (Bosh / Kukoc)"},
+        {"value": 4, "label": "Elbow / Upper Arm Band (Pippen / Marion)"},
+    ],
+    "compression_shorts": [
+        {"value": 1, "label": "Modern Compression Shorts (Visible Under-Shorts)"},
+        {"value": 0, "label": "None — Bare Thighs / Retro Shorts Look"},
+    ],
+    "padded_shorts": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Padded / Hex Compression Shorts (Kobe / LeBron / Wade)"},
+    ],
+    "left_leg_sleeve": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Short Calf Sleeve"},
+        {"value": 2, "label": "Padded Calf Sleeve (Melo / Pierce / Boozer)"},
+        {"value": 4, "label": "Full Leg Sleeve / 3/4 Tights (D-Rose / Al Jefferson)"},
+        {"value": 5, "label": "Padded Full Leg Sleeve"},
+        {"value": 6, "label": "MJ Iconic Single Left Calf Sleeve"},
+    ],
+    "right_leg_sleeve": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Short Calf Sleeve"},
+        {"value": 2, "label": "Padded Calf Sleeve (Melo / Pierce / Boozer)"},
+        {"value": 4, "label": "Full Leg Sleeve / 3/4 Tights (D-Rose / Al Jefferson)"},
+        {"value": 5, "label": "Padded Full Leg Sleeve"},
+    ],
+    "knee": [
+        {"value": 0, "label": "None"},
+        {"value": 1, "label": "Knee Strap (D-Rose / Rondo / Magic)"},
+        {"value": 2, "label": "Padded Knee Sleeve / Hex Pad (Kobe / KD / Curry / Wade)"},
+        {"value": 3, "label": "Classic Knee Pad (CP3 / Horace Grant / Worthy)"},
+        {"value": 4, "label": "Knee Brace (Tim Duncan / Hinrich / Vince Carter)"},
+        {"value": 5, "label": "Double Knee Pad (Jamal Crawford / John Wall)"},
+    ],
+    "socks_length": [
+        {"value": 1, "label": "Short (Modern NBA Low)"},
+        {"value": 2, "label": "Medium (Crew — LeBron / Melo / Rose)"},
+        {"value": 3, "label": "Medium Long (Mid-Calf — MCW / Noel)"},
+        {"value": 4, "label": "Long / High Retro Socks (Bird / Russell / Wilt)"},
+    ],
+}
+
+GEAR_PRESETS: dict[str, dict[str, int]] = {
+    "clean": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 0, "right_arm_sleeve": 0,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 0,
+        "left_leg_sleeve": 0, "right_leg_sleeve": 0,
+        "left_knee": 0, "right_knee": 0,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 1,
+    },
+    "kobe": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 0, "right_arm_sleeve": 5,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 1,
+        "compression_shorts": 1, "padded_shorts": 1,
+        "left_leg_sleeve": 0, "right_leg_sleeve": 0,
+        "left_knee": 0, "right_knee": 2,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 1,
+    },
+    "lebron": {
+        "headband": 1, "headband_logo": 1,
+        "left_arm_sleeve": 7, "right_arm_sleeve": 7,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 1,
+        "left_leg_sleeve": 0, "right_leg_sleeve": 0,
+        "left_knee": 0, "right_knee": 0,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 2,
+    },
+    "melo": {
+        "headband": 1, "headband_logo": 4,
+        "left_arm_sleeve": 0, "right_arm_sleeve": 5,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 1,
+        "left_leg_sleeve": 2, "right_leg_sleeve": 2,
+        "left_knee": 0, "right_knee": 0,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 2,
+    },
+    "drose": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 5, "right_arm_sleeve": 0,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 0,
+        "left_leg_sleeve": 4, "right_leg_sleeve": 4,
+        "left_knee": 1, "right_knee": 1,
+        "left_ankle": 1, "right_ankle": 1,
+        "socks_length": 2,
+    },
+    "mj98": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 0, "right_arm_sleeve": 0,
+        "left_arm_band": 4, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 0,
+        "left_leg_sleeve": 6, "right_leg_sleeve": 0,
+        "left_knee": 0, "right_knee": 0,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 1,
+    },
+    "shooter": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 0, "right_arm_sleeve": 5,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 1, "padded_shorts": 0,
+        "left_leg_sleeve": 0, "right_leg_sleeve": 0,
+        "left_knee": 2, "right_knee": 2,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 3,
+    },
+    "retro80s": {
+        "headband": 0, "headband_logo": 4,
+        "left_arm_sleeve": 2, "right_arm_sleeve": 2,
+        "left_arm_band": 0, "right_arm_band": 0,
+        "left_finger_strap": 0, "right_finger_strap": 0,
+        "compression_shorts": 0, "padded_shorts": 0,
+        "left_leg_sleeve": 0, "right_leg_sleeve": 0,
+        "left_knee": 0, "right_knee": 0,
+        "left_ankle": 0, "right_ankle": 0,
+        "socks_length": 4,
+    },
+}
+
+# Verified retail NBA 2K14 3D cyberface bases with built-in 3D Goggles / Glasses / Face Mask
+GOGGLES_HEADSHAPES: list[dict[str, str]] = [
+    {"id": "0909", "file": "png0909.iff", "name": "Amar'e Stoudemire", "style": "Modern Clear Sports Goggles"},
+    {"id": "1019", "file": "png1019.iff", "name": "Kirk Hinrich", "style": "Sleek Black-Strap Sports Goggles"},
+    {"id": "1735", "file": "png1735.iff", "name": "Horace Grant ('93 Bulls)", "style": "Iconic 90s Rec-Specs Goggles"},
+    {"id": "1977", "file": "png1977.iff", "name": "Kurt Rambis ('87 Lakers)", "style": "Classic 80s Horn-Rimmed Glasses"},
+    {"id": "0776", "file": "png0776.iff", "name": "James Worthy ('87 Lakers)", "style": "Classic 80s Wraparound Clear Goggles"},
+    {"id": "0579", "file": "png0579.iff", "name": "Richard 'Rip' Hamilton", "style": "Clear Protective Face Mask"},
+]
+
+
 class BitBuffer:
     """MSB-first bit-level reader/writer matching NBA 2K14's non-byte-aligned .ROS streams."""
 
@@ -585,17 +782,40 @@ class RosterFile:
             self.bb.write_bits(cur + off, 6, val)
         return cleaned
 
+    def read_player_gear(self, pid: int) -> dict[str, int]:
+        """Read all verified NBA 2K14 Gear & Accessories bitfields for player pid."""
+        cur = self._player_base(pid)
+        out: dict[str, int] = {}
+        for key, (bit_off, nbits, _) in GEAR_BIT_LAYOUT.items():
+            out[key] = self.bb.read_bits(cur + bit_off, nbits)
+        return out
+
+    def write_player_gear(self, pid: int, gear: dict[str, Any]) -> dict[str, int]:
+        """Write verified NBA 2K14 Gear & Accessories bitfields safely clamped to valid ranges."""
+        cur = self._player_base(pid)
+        written: dict[str, int] = {}
+        for key, (bit_off, nbits, max_val) in GEAR_BIT_LAYOUT.items():
+            if key in gear and gear[key] is not None:
+                v = max(0, min(max_val, int(gear[key])))
+                if key == "socks_length":
+                    v = max(1, min(4, v))
+                self.bb.write_bits(cur + bit_off, nbits, v)
+                written[key] = v
+        return written
+
     def read_player_dna(self, pid: int) -> dict[str, Any]:
-        """Read full Player DNA: bio, 42 ratings, 58 tendencies, 15 dunk packages, 5 signature skills, and shot signature."""
+        """Read full Player DNA: bio, 42 ratings, 58 tendencies, 15 dunk packages, 5 signature skills, gear, and shot signature."""
         p = self.read_player(pid)
         cur = self._player_base(pid)
         tendencies = self.read_player_tendencies(pid)
         dunks = self.read_player_dunks(pid)
         sig_skills = self.read_player_sig_skills(pid)
+        gear = self.read_player_gear(pid)
         shot_sig = [self.bb.read_bits(cur + 188 * 8 + i * 7, 7) for i in range(4)]
         p["tendencies"] = tendencies
         p["dunk_packages"] = dunks
         p["signature_skills"] = sig_skills
+        p["gear"] = gear
         p["shot_signature"] = shot_sig
         p["active_dunks_count"] = sum(1 for d in dunks if d > 0)
         return p
@@ -1187,6 +1407,7 @@ class RosterFile:
         tendencies: dict[str, int] | None = None,
         dunk_packages: list[int] | None = None,
         signature_skills: list[int] | None = None,
+        gear: dict[str, int] | None = None,
         anim_shooting_pid: int | None = None,
         anim_moves_pid: int | None = None,
         anim_dunks_pid: int | None = None,
@@ -1261,6 +1482,10 @@ class RosterFile:
         # Optional 5 Signature Skills (Badges) overrides
         if signature_skills is not None:
             self.write_player_sig_skills(pid, signature_skills)
+
+        # Optional Gear & Accessories overrides (applied AFTER hotzones copy so chosen gear always wins!)
+        if gear is not None:
+            self.write_player_gear(pid, gear)
 
         # Write UTF-16LE First & Last Name into this slot's 16-char buffers
         self.write_utf16_in_place(fn_co, first_name or "Player", max_chars=16)

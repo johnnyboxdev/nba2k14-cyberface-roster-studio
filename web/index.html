@@ -281,6 +281,7 @@
             <label class="checkbox-label"><input type="checkbox" id="copyDunksAnimCheck" checked /><span>Dunk Packages</span></label>
             <label class="checkbox-label"><input type="checkbox" id="copyHotZonesCheck" checked /><span>Hot Zones</span></label>
             <label class="checkbox-label"><input type="checkbox" id="copySigSkillsCheck" checked /><span>Badges / Sig Skills (5)</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="copyGearCheck" /><span>Gear &amp; Accessories</span></label>
           </div>
           <div>
             <button id="copyDnaBtn" class="btn btn-accent" disabled>Copy Selected DNA</button>
@@ -444,6 +445,7 @@
               <button class="subtab-btn" data-subtab="tendencies">Tendencies (58)</button>
               <button class="subtab-btn" data-subtab="badges">🏅 Badges (<span id="sigSkillsCountTab">5</span>/5)</button>
               <button class="subtab-btn" data-subtab="animations">Animations &amp; Dunks</button>
+              <button class="subtab-btn" data-subtab="gear">🎒 Gear &amp; Goggles</button>
             </div>
             <div class="ovr-chip">Est. OVR <strong id="estOvr">88</strong></div>
           </div>
@@ -538,6 +540,126 @@
 
             <h3>Direct 15-Slot Dunk Package IDs (0 = None, 1–63 = 2K14 Package ID)</h3>
             <div id="dunkSlotsGrid" class="dunk-slots-grid"></div>
+          </div>
+
+          <!-- SUBTAB 2E: GEAR, ACCESSORIES & 3D GOGGLES -->
+          <div class="subtab-panel" id="subtab-gear">
+            <p class="hint" style="margin-top:10px;">Equip authentic NBA 2K14 in-game accessories directly inside your <code>.ROS</code> file — headband, shooting sleeves, elbow bands, finger straps, compression shorts, leg sleeves, hex knee pads, ankle braces &amp; sock length!</p>
+
+            <div class="preset-bar">
+              <span>Star Gear Presets:</span>
+              <button class="btn-chip" data-gear-preset="clean">Clean / Minimal</button>
+              <button class="btn-chip" data-gear-preset="kobe">Kobe '14</button>
+              <button class="btn-chip" data-gear-preset="lebron">LeBron '14</button>
+              <button class="btn-chip" data-gear-preset="melo">Carmelo '14</button>
+              <button class="btn-chip" data-gear-preset="drose">D-Rose '14</button>
+              <button class="btn-chip" data-gear-preset="mj98">MJ '98</button>
+              <button class="btn-chip" data-gear-preset="shooter">Pure Shooter</button>
+              <button class="btn-chip" data-gear-preset="retro80s">80s Retro</button>
+            </div>
+
+            <div class="rating-group" style="margin-top:12px;">
+              <div class="rating-group-title">🥽 Real 3D Goggles &amp; Face Mask (Base Cyberface 3D Model)</div>
+              <p class="hint" style="margin:6px 0 8px 0; font-size:12px;">
+                In NBA 2K14 PC, 3D goggles &amp; masks are built into the player's <strong>3D cyberface <code>.iff</code> mesh</strong> (not a roster toggle). Click any goggle/mask base below to automatically select it as your <strong>Base 3D Headshape</strong> in Face Studio — your custom face will wear real 3D goggles in-game!
+              </p>
+              <div id="gogglesHeadshapeChips" class="preset-bar" style="margin-top:4px;"></div>
+            </div>
+
+            <div class="rating-group" style="margin-top:12px;">
+              <div class="rating-group-title">🎯 Head &amp; Shorts / Compression</div>
+              <div class="form-row-2" style="margin-top:8px;">
+                <div class="form-group">
+                  <label for="gear_headband">Headband</label>
+                  <select id="gear_headband"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_headband_logo">Headband Logo Position</label>
+                  <select id="gear_headband_logo"></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="gear_compression_shorts">Under-Shorts / Compression Shorts</label>
+                  <select id="gear_compression_shorts"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_padded_shorts">Padded / Hex Compression Shorts</label>
+                  <select id="gear_padded_shorts"></select>
+                </div>
+              </div>
+              <small class="hint" style="display:block; margin-top:2px; font-size:11px; opacity:0.82;">
+                Note on <strong>Shorts Length</strong>: NBA 2K14 PC does not have a per-player shorts-hem slider (2K added that in 2K18/2K19) — shorts hem length comes from the team's 3D jersey <code>.iff</code> mesh (retro 80s jerseys have short shorts; modern/Euro jerseys have baggy shorts). Toggling <strong>Compression Shorts = None</strong> + <strong>High Retro Socks</strong> gives the closest retro short-shorts look on any team!
+              </small>
+            </div>
+
+            <div class="rating-group" style="margin-top:12px;">
+              <div class="rating-group-title">💪 Arms, Elbows &amp; Hands</div>
+              <div class="form-row-2" style="margin-top:8px;">
+                <div class="form-group">
+                  <label for="gear_left_arm_sleeve">Left Arm Sleeve / Wristband</label>
+                  <select id="gear_left_arm_sleeve"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_right_arm_sleeve">Right Arm Sleeve / Wristband</label>
+                  <select id="gear_right_arm_sleeve"></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="gear_left_arm_band">Left Forearm / Elbow Band</label>
+                  <select id="gear_left_arm_band"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_right_arm_band">Right Forearm / Elbow Band</label>
+                  <select id="gear_right_arm_band"></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="checkbox-label"><input type="checkbox" id="gear_left_finger_strap" /><span>Left Finger Strap (Magic Johnson style)</span></label>
+                </div>
+                <div class="form-group">
+                  <label class="checkbox-label"><input type="checkbox" id="gear_right_finger_strap" /><span>Right Finger Strap (Kobe Bryant style)</span></label>
+                </div>
+              </div>
+            </div>
+
+            <div class="rating-group" style="margin-top:12px;">
+              <div class="rating-group-title">🦵 Legs, Knees, Ankles &amp; Socks</div>
+              <div class="form-row-2" style="margin-top:8px;">
+                <div class="form-group">
+                  <label for="gear_left_leg_sleeve">Left Leg / Calf Sleeve</label>
+                  <select id="gear_left_leg_sleeve"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_right_leg_sleeve">Right Leg / Calf Sleeve</label>
+                  <select id="gear_right_leg_sleeve"></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="gear_left_knee">Left Knee Pad / Sleeve / Brace</label>
+                  <select id="gear_left_knee"></select>
+                </div>
+                <div class="form-group">
+                  <label for="gear_right_knee">Right Knee Pad / Sleeve / Brace</label>
+                  <select id="gear_right_knee"></select>
+                </div>
+              </div>
+              <div class="form-row-3" style="align-items:end;">
+                <div class="form-group">
+                  <label for="gear_socks_length">Socks Length</label>
+                  <select id="gear_socks_length"></select>
+                </div>
+                <div class="form-group">
+                  <label class="checkbox-label"><input type="checkbox" id="gear_left_ankle" /><span>Left Ankle Brace (D-Rose)</span></label>
+                </div>
+                <div class="form-group">
+                  <label class="checkbox-label"><input type="checkbox" id="gear_right_ankle" /><span>Right Ankle Brace (D-Rose)</span></label>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="next-step-bar">

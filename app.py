@@ -34,6 +34,9 @@ from core.face_pipeline import (
 from core.iff_engine import CyberfaceIff
 from core.ros_engine import (
     ARCHETYPE_PRESETS,
+    GEAR_OPTIONS,
+    GEAR_PRESETS,
+    GOGGLES_HEADSHAPES,
     POSITIONS,
     RATING_FIELDS,
     SIGNATURE_SKILL_PRESETS,
@@ -283,6 +286,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "tendency_presets": TENDENCY_PRESETS,
                 "signature_skills": SIGNATURE_SKILLS,
                 "signature_skill_presets": SIGNATURE_SKILL_PRESETS,
+                "gear_options": GEAR_OPTIONS,
+                "gear_presets": GEAR_PRESETS,
+                "goggles_headshapes": GOGGLES_HEADSHAPES,
                 "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
@@ -476,6 +482,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 dunk_pkgs = [int(x) for x in dunk_pkgs_raw] if isinstance(dunk_pkgs_raw, list) and len(dunk_pkgs_raw) > 0 else None
                 sig_skills_raw = player_cfg.get("signature_skills")
                 sig_skills = [int(x) for x in sig_skills_raw] if isinstance(sig_skills_raw, list) else None
+                gear_raw = player_cfg.get("gear")
+                gear_dict = gear_raw if isinstance(gear_raw, dict) and len(gear_raw) > 0 else None
 
                 upsert_res = rf.upsert_custom_player(
                     first_name=str(player_cfg.get("first_name", "My")),
@@ -499,6 +507,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     tendencies=player_cfg.get("tendencies"),
                     dunk_packages=dunk_pkgs,
                     signature_skills=sig_skills,
+                    gear=gear_dict,
                     anim_shooting_pid=_opt_pid(player_cfg.get("anim_shooting_pid")),
                     anim_moves_pid=_opt_pid(player_cfg.get("anim_moves_pid")),
                     anim_dunks_pid=_opt_pid(player_cfg.get("anim_dunks_pid")),
