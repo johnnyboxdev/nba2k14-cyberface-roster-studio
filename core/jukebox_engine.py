@@ -24,6 +24,7 @@ import json
 import math
 import os
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -35,6 +36,37 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+def _ensure_writable(path: Path) -> None:
+    """Clear Windows Read-Only attribute on a file if set so r+b writes succeed."""
+    if not path.exists():
+        return
+    try:
+        mode = path.stat().st_mode
+        if not (mode & stat.S_IWRITE):
+            os.chmod(path, mode | stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            subprocess.run(["attrib", "-R", str(path)], capture_output=True, check=False)
+        except Exception:
+            pass
+
+
+def _open_bin_rw(bin_path: Path):
+    """Open jukeboxmusic.bin in r+b mode after clearing any Read-Only flag, with a helpful error if locked."""
+    _ensure_writable(bin_path)
+    try:
+        return bin_path.open("r+b")
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Windows blocked writing to {bin_path.name}. "
+            "1) Make sure NBA 2K14 is completely closed (check Task Manager for nba2k14.exe). "
+            "2) If the game is already closed, right-click Launch_2K14_Studio.bat → 'Run as administrator' "
+            "or right-click jukeboxmusic.bin → Properties → uncheck 'Read-only'."
+        ) from exc
 
 WMAENCODERS_ZIP_URL = (
     "https://github.com/MSIVST/WMAEncodeRS/releases/download/v0.6.0/WMAEncodeRS-v0.6.0-win-x64.zip"
@@ -740,10 +772,10 @@ class JukeboxManager:
                 "has_original_backup": False,
             }
 
-        # 1. Create untouched full backup on first scan
+        # 1. Create untouched full backup on first scan (copyfile avoids copying Read-Only flags)
         bak_path = game_dir / "jukeboxmusic.bin.original.bak"
         if not bak_path.exists():
-            shutil.copy2(bin_path, bak_path)
+            shutil.copyfile(bin_path, bak_path)
 
         slots = parse_jukebox_bin(bin_path)
         manifest["bin_path"] = str(bin_path)
@@ -942,7 +974,7 @@ class JukeboxManager:
         byte_cursor = 0
         prev_cum = 0
 
-        with bin_path.open("r+b") as f:
+        with _open_bin_rw(bin_path) as f:
             for ch in slot.chunks:
                 pc = ch.packet_count
                 chunk_abs_dpds = padded_dpds[pkt_cursor:pkt_cursor + pc]
@@ -994,7 +1026,7 @@ class JukeboxManager:
         slot = slots[slot_idx]
 
         # Write zeroed dpds + TotalDecodedBytes=0 + zeroed payload across all chunks of this slot
-        with bin_path.open("r+b") as f:
+        with _open_bin_rw(bin_path) as f:
             for ch in slot.chunks:
                 f.seek(ch.offset + 0x14)
                 f.write(struct.pack("<I", 0))
@@ -1127,7 +1159,7 @@ class JukeboxManager:
             if snap_path.exists():
                 meta, blobs = self._load_raw_slot_snapshot(snap_path)
                 if len(meta["chunks"]) == len(slot.chunks):
-                    with bin_path.open("r+b") as f:
+                    with _open_bin_rw(bin_path) as f:
                         for ch, mch, blob in zip(slot.chunks, meta["chunks"], blobs):
                             f.seek(ch.offset + 0x14)
                             f.write(struct.pack("<I", int(mch["total_decoded_bytes"])))
@@ -1354,7 +1386,14 @@ class JukeboxManager:
             raise FileNotFoundError(
                 f"Original backup not found at {bak_path}. Make sure you scanned once before modifying."
             )
-        shutil.copy2(bak_path, bin_path)
+        _ensure_writable(bin_path)
+        try:
+            shutil.copyfile(bak_path, bin_path)
+        except PermissionError as exc:
+            raise PermissionError(
+                f"Windows blocked restoring {bin_path.name}. Make sure NBA 2K14 is completely closed, "
+                "or run Launch_2K14_Studio.bat as administrator."
+            ) from exc
 
         manifest = self._load_manifest()
         vault_by_id = {v["id"]: v for v in manifest.get("vault", [])}
