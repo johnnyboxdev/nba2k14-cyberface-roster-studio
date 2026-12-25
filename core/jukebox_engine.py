@@ -528,6 +528,179 @@ def trim_and_fade_wav_bytes(
     return out.getvalue()
 
 
+def _read_pcm16_wav(wav_bytes: bytes) -> tuple[array.array, int, int]:
+    """Read 16-bit PCM WAV bytes into (samples_array, sample_rate, channels)."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        nf = wf.getnframes()
+        raw = wf.readframes(nf)
+    if sw != 2:
+        raise ValueError("Audio filler requires 16-bit PCM WAV input.")
+    samples = array.array("h")
+    samples.frombytes(raw)
+    return samples, sr, ch
+
+
+def _write_pcm16_wav(samples: array.array, sr: int, ch: int) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wout:
+        wout.setnchannels(ch)
+        wout.setsampwidth(2)
+        wout.setframerate(sr)
+        wout.writeframes(samples.tobytes())
+    return out.getvalue()
+
+
+def _match_pcm_format(samples: array.array, sr: int, ch: int, target_sr: int, target_ch: int) -> array.array:
+    """Convert mono<->stereo and resample linearly if sample rate differs."""
+    cur = samples
+    cur_ch = ch
+    if cur_ch != target_ch:
+        nf = len(cur) // max(1, cur_ch)
+        conv = array.array("h", [0]) * (nf * target_ch)
+        if cur_ch == 1 and target_ch == 2:
+            for i in range(nf):
+                v = cur[i]
+                conv[i * 2] = v
+                conv[i * 2 + 1] = v
+        else:
+            for i in range(nf):
+                s = sum(cur[i * cur_ch + c] for c in range(cur_ch)) // cur_ch
+                for c in range(target_ch):
+                    conv[i * target_ch + c] = s
+        cur = conv
+        cur_ch = target_ch
+
+    if sr != target_sr and sr > 0 and target_sr > 0:
+        in_frames = len(cur) // cur_ch
+        out_frames = max(1, int(round(in_frames * (target_sr / float(sr)))))
+        res = array.array("h", [0]) * (out_frames * cur_ch)
+        ratio = (in_frames - 1) / float(max(1, out_frames - 1))
+        for i in range(out_frames):
+            pos = i * ratio
+            i0 = int(pos)
+            i1 = min(in_frames - 1, i0 + 1)
+            frac = pos - i0
+            for c in range(cur_ch):
+                v0 = cur[i0 * cur_ch + c]
+                v1 = cur[i1 * cur_ch + c]
+                res[i * cur_ch + c] = int(round(v0 + (v1 - v0) * frac))
+        cur = res
+
+    return cur
+
+
+def _apply_tail_fade(samples: array.array, sr: int, ch: int, fade_sec: float) -> None:
+    """Apply an in-place raised-cosine fade-out on the tail of `samples`."""
+    total_frames = len(samples) // ch
+    fade_frames = min(total_frames, int(round(fade_sec * sr)))
+    if fade_frames <= 1:
+        return
+    start_f = total_frames - fade_frames
+    for f in range(fade_frames):
+        t = f / float(fade_frames - 1)
+        gain = 0.5 * (1.0 + math.cos(math.pi * t))
+        base = (start_f + f) * ch
+        for c in range(ch):
+            samples[base + c] = int(round(samples[base + c] * gain))
+
+
+def _concat_with_crossfade(
+    seg_a: array.array,
+    seg_b: array.array,
+    sr: int,
+    ch: int,
+    crossfade_sec: float = 1.4,
+) -> array.array:
+    """Join two PCM segments with a smooth equal-power cosine crossfade (zero clicks, zero dead air)."""
+    fa = len(seg_a) // ch
+    fb = len(seg_b) // ch
+    xf = min(fa // 4, fb // 4, int(round(crossfade_sec * sr)))
+    if xf <= 1:
+        out = array.array("h", seg_a)
+        out.extend(seg_b)
+        return out
+
+    # Keep non-overlapping head of A, mix overlap zone, append tail of B
+    out = array.array("h", seg_a[:(fa - xf) * ch])
+    overlap = array.array("h", [0]) * (xf * ch)
+    a_off = (fa - xf) * ch
+    for f in range(xf):
+        t = f / float(xf - 1)
+        # Equal-power fade curves: cos(pi/2 * t) and sin(pi/2 * t)
+        g_a = math.cos(0.5 * math.pi * t)
+        g_b = math.sin(0.5 * math.pi * t)
+        idx = f * ch
+        for c in range(ch):
+            mixed = int(round(seg_a[a_off + idx + c] * g_a + seg_b[idx + c] * g_b))
+            overlap[idx + c] = max(-32768, min(32767, mixed))
+    out.extend(overlap)
+    out.extend(seg_b[xf * ch:])
+    return out
+
+
+def fill_short_wav_bytes(
+    primary_wav: bytes,
+    target_duration_sec: float,
+    *,
+    fill_mode: str = "loop",
+    secondary_wav: bytes | None = None,
+    crossfade_sec: float = 1.4,
+    fade_out_sec: float = 2.5,
+) -> tuple[bytes, str]:
+    """
+    Eliminate trailing silence when a custom song is shorter than a fixed-length NBA 2K14 slot.
+
+    fill_mode:
+      - "loop"   : repeats the song with smooth equal-power crossfades until target_duration_sec,
+                   finishing with a 2.5s cosine fade-out.
+      - "mashup" : appends `secondary_wav` with a smooth 1.4s DJ crossfade (and loops if still short),
+                   trimming cleanly to target_duration_sec with a 2.5s fade-out.
+      - "silence": keeps original length untouched.
+
+    Returns (result_wav_bytes, action_tag) where action_tag is "unchanged" | "looped" | "mashup".
+    """
+    mode = (fill_mode or "silence").strip().lower()
+    if mode not in ("loop", "mashup"):
+        return primary_wav, "unchanged"
+
+    p_samples, sr, ch = _read_pcm16_wav(primary_wav)
+    p_dur = (len(p_samples) // ch) / float(max(1, sr))
+    target_frames = max(1, int(math.floor(target_duration_sec * sr)))
+
+    # If already within 2.5s of slot capacity, no filler needed
+    if p_dur >= target_duration_sec - 2.5:
+        return primary_wav, "unchanged"
+
+    if mode == "mashup" and secondary_wav is not None:
+        s_raw, s_sr, s_ch = _read_pcm16_wav(secondary_wav)
+        s_samples = _match_pcm_format(s_raw, s_sr, s_ch, sr, ch)
+        combined = _concat_with_crossfade(p_samples, s_samples, sr, ch, crossfade_sec=crossfade_sec)
+        # If 2 songs combined are STILL shorter than the slot, loop cleanly until full
+        turn = 0
+        while (len(combined) // ch) < target_frames and turn < 6:
+            nxt = p_samples if (turn % 2 == 0) else s_samples
+            combined = _concat_with_crossfade(combined, nxt, sr, ch, crossfade_sec=crossfade_sec)
+            turn += 1
+        if (len(combined) // ch) > target_frames:
+            combined = combined[:target_frames * ch]
+        _apply_tail_fade(combined, sr, ch, fade_out_sec)
+        return _write_pcm16_wav(combined, sr, ch), "mashup"
+
+    # Default "loop" mode (or mashup fallback if no 2nd track available)
+    combined = array.array("h", p_samples)
+    passes = 0
+    while (len(combined) // ch) < target_frames and passes < 8:
+        combined = _concat_with_crossfade(combined, p_samples, sr, ch, crossfade_sec=crossfade_sec)
+        passes += 1
+    if (len(combined) // ch) > target_frames:
+        combined = combined[:target_frames * ch]
+    _apply_tail_fade(combined, sr, ch, fade_out_sec)
+    return _write_pcm16_wav(combined, sr, ch), "looped"
+
+
 # ---------------------------------------------------------------------------
 # Audio Conversion (WAV <-> xWMA via xWMAEncode.exe, Any <-> WAV via ffmpeg)
 # ---------------------------------------------------------------------------
@@ -871,12 +1044,23 @@ class JukeboxManager:
         for s in slots:
             sm = slots_meta.get(str(s.slot_idx), {})
             assigned_id = sm.get("assigned_vault_id")
+            secondary_id = sm.get("secondary_vault_id")
             if assigned_id and not s.is_hidden:
                 active_vault_ids.setdefault(assigned_id, []).append(s.slot_idx)
+            if secondary_id and not s.is_hidden:
+                active_vault_ids.setdefault(secondary_id, []).append(s.slot_idx)
             assigned_v = vault_by_id.get(assigned_id) if assigned_id else None
+            sec_v = vault_by_id.get(secondary_id) if secondary_id else None
             orig_v = vault_by_id.get(sm.get("original_vault_id", ""))
-            title = assigned_v["title"] if assigned_v else (sm.get("title") or f"Track #{s.slot_idx + 1:02d}")
-            artist = assigned_v["artist"] if assigned_v else (sm.get("artist") or "NBA 2K14 Soundtrack")
+            if assigned_v and sec_v:
+                title = f"{assigned_v['title']} + {sec_v['title']}"
+                artist = f"{assigned_v['artist']} / {sec_v['artist']}"
+            elif assigned_v:
+                title = assigned_v["title"]
+                artist = assigned_v["artist"]
+            else:
+                title = sm.get("title") or f"Track #{s.slot_idx + 1:02d}"
+                artist = sm.get("artist") or "NBA 2K14 Soundtrack"
 
             status = "hidden" if s.is_hidden else sm.get("status", "original")
             slot_rows.append({
@@ -888,6 +1072,8 @@ class JukeboxManager:
                 "original_artist": orig_v["artist"] if orig_v else artist,
                 "original_vault_id": sm.get("original_vault_id"),
                 "assigned_vault_id": None if s.is_hidden else assigned_id,
+                "secondary_vault_id": None if s.is_hidden else secondary_id,
+                "fill_tag": None if s.is_hidden else sm.get("fill_tag"),
                 "status": status,
                 "is_hidden": s.is_hidden,
                 "chunk_count": len(s.chunks),
@@ -1038,6 +1224,8 @@ class JukeboxManager:
         sm = manifest["slots"].setdefault(str(slot_idx), {})
         sm["status"] = "hidden"
         sm["assigned_vault_id"] = None
+        sm["secondary_vault_id"] = None
+        sm["fill_tag"] = None
         self._save_manifest(manifest)
 
         return self.scan_jukebox(game_dir)
@@ -1121,14 +1309,48 @@ class JukeboxManager:
         self._save_manifest(manifest)
         return entry
 
+    def _resolve_vault_wav_bytes(
+        self,
+        song: dict[str, Any],
+        slot: JukeboxSongSlot,
+        tools: dict[str, Any],
+    ) -> bytes | None:
+        """Obtain 16-bit PCM WAV bytes for any Vault song (custom WAV, preview_file via ffmpeg, or .xwma decode)."""
+        if song.get("wav_file") and (self.vault_dir / song["wav_file"]).exists():
+            return (self.vault_dir / song["wav_file"]).read_bytes()
+        if song.get("preview_file") and tools.get("ffmpeg"):
+            with tempfile.TemporaryDirectory(prefix="2k14_wav_") as td:
+                tmp_wav = Path(td) / "norm.wav"
+                convert_to_pcm_wav_with_ffmpeg(
+                    self.vault_dir / song["preview_file"],
+                    tmp_wav,
+                    tools["ffmpeg"],
+                    sample_rate=slot.sample_rate,
+                    channels=slot.channels,
+                )
+                return tmp_wav.read_bytes()
+        if song.get("xwma_file") and (self.vault_dir / song["xwma_file"]).exists():
+            if tools.get("has_xwma_encode") or tools.get("has_ffmpeg"):
+                return decode_xwma_to_wav((self.vault_dir / song["xwma_file"]).read_bytes(), tools)
+        return None
+
     def assign_vault_song_to_slot(
         self,
         game_dir: Path,
         slot_idx: int,
         vault_id: str,
         auto_trim_fade: bool = True,
+        fill_mode: str = "loop",
+        secondary_vault_id: str | None = None,
     ) -> dict[str, Any]:
-        """Assign any Vault song (custom upload or original/hidden track) into a jukeboxmusic.bin slot."""
+        """
+        Assign any Vault song (custom upload or original/hidden track) into a jukeboxmusic.bin slot.
+
+        fill_mode controls what happens when a song is shorter than the fixed-length NBA 2K14 slot:
+          - "loop"    : smoothly repeats the track with 1.4s equal-power crossfades until full
+          - "mashup"  : crossfades into a 2nd song from the Vault (`secondary_vault_id`, or "auto")
+          - "silence" : leaves the track at its original length (trailing silence)
+        """
         bin_path = game_dir / "jukeboxmusic.bin"
         if not bin_path.exists():
             raise FileNotFoundError(f"jukeboxmusic.bin not found in {game_dir}")
@@ -1141,13 +1363,17 @@ class JukeboxManager:
             raise IndexError(f"Invalid slot index {slot_idx}")
         slot = slots[slot_idx]
 
-        vault_by_id = {v["id"]: v for v in manifest.get("vault", [])}
+        vault_list = manifest.get("vault", [])
+        vault_by_id = {v["id"]: v for v in vault_list}
         song = vault_by_id.get(vault_id)
         if not song:
             raise KeyError(f"Song '{vault_id}' was not found in the Song Vault.")
 
         sm = manifest["slots"].setdefault(str(slot_idx), {})
         max_dur = float(sm.get("max_duration_sec") or 0.0)
+        norm_fill = (fill_mode or "loop").strip().lower()
+        if norm_fill not in ("loop", "mashup", "silence"):
+            norm_fill = "loop"
 
         # Fast lossless path: restoring an original song right back to its own original slot!
         if (
@@ -1169,6 +1395,8 @@ class JukeboxManager:
                             f.write(blob)
                     sm["status"] = "original"
                     sm["assigned_vault_id"] = vault_id
+                    sm["secondary_vault_id"] = None
+                    sm["fill_tag"] = None
                     sm["title"] = song["title"]
                     sm["artist"] = song["artist"]
                     self._save_manifest(manifest)
@@ -1180,20 +1408,30 @@ class JukeboxManager:
         xwma_bytes: bytes | None = None
         xwma_parsed: dict[str, Any] | None = None
         trimmed = False
+        fill_action = "unchanged"
+        used_secondary_song: dict[str, Any] | None = None
 
-        # 1. If the vault entry already has a matching .xwma file
-        if song.get("xwma_file"):
+        song_dur_est = float(song.get("duration_sec") or 0.0)
+        wants_short_fill = (
+            norm_fill in ("loop", "mashup")
+            and max_dur > 6.0
+            and song_dur_est > 1.0
+            and song_dur_est < max_dur - 3.5
+            and (bool(song.get("wav_file")) or bool(song.get("preview_file")) or bool(tools.get("has_xwma_encode")))
+        )
+
+        # 1. Reuse cached .xwma ONLY when we don't need to trim OR loop/mashup-fill it
+        if song.get("xwma_file") and not wants_short_fill:
             xp = self.vault_dir / song["xwma_file"]
             if xp.exists():
                 cand_bytes = xp.read_bytes()
                 cand_parsed = parse_xwma_bytes(cand_bytes)
                 if cand_parsed["fmt"]["block_align"] == slot.block_align:
-                    # Check if it fits or if we have WAV to cleanly fade-trim it
                     if cand_parsed["packet_count"] <= slot.total_packets or not song.get("wav_file"):
                         xwma_bytes = cand_bytes
                         xwma_parsed = cand_parsed
 
-        # 2. Otherwise encode from WAV (or preview_file via ffmpeg) using xWMAEncode.exe or WMAEncodeRS.exe
+        # 2. Otherwise prepare WAV (trim or loop/mashup to fill slot) & encode to xWMA
         if xwma_bytes is None:
             if not tools.get("has_xwma_encode"):
                 raise RuntimeError(
@@ -1202,21 +1440,7 @@ class JukeboxManager:
                     "(or place xWMAEncode.exe / WMAEncodeRS.exe in tools\\)."
                 )
 
-            wav_bytes: bytes | None = None
-            if song.get("wav_file") and (self.vault_dir / song["wav_file"]).exists():
-                wav_bytes = (self.vault_dir / song["wav_file"]).read_bytes()
-            elif song.get("preview_file") and tools.get("ffmpeg"):
-                with tempfile.TemporaryDirectory(prefix="2k14_wav_") as td:
-                    tmp_wav = Path(td) / "norm.wav"
-                    convert_to_pcm_wav_with_ffmpeg(
-                        self.vault_dir / song["preview_file"],
-                        tmp_wav,
-                        tools["ffmpeg"],
-                        sample_rate=slot.sample_rate,
-                        channels=slot.channels,
-                    )
-                    wav_bytes = tmp_wav.read_bytes()
-
+            wav_bytes = self._resolve_vault_wav_bytes(song, slot, tools)
             if not wav_bytes:
                 raise RuntimeError(
                     "Could not prepare PCM WAV for this track. Please re-upload the song (MP3/WAV) "
@@ -1224,6 +1448,8 @@ class JukeboxManager:
                 )
 
             wav_info = inspect_wav_bytes(wav_bytes)
+            target_fill_dur = max(2.0, max_dur - 0.6) if max_dur > 2.0 else wav_info["duration_sec"]
+
             if max_dur > 2.0 and wav_info["duration_sec"] > max_dur:
                 if not auto_trim_fade:
                     fit_slots = [
@@ -1240,9 +1466,40 @@ class JukeboxManager:
                         f"'{song['title']}' is {wav_info['duration_sec']:.1f}s long, which exceeds "
                         f"Slot #{slot_idx + 1}'s capacity ({max_dur:.1f}s).{hint_msg}"
                     )
-                # Leave 0.6s safety margin for WMA packet rounding + smooth 2.5s cosine fade-out
-                wav_bytes = trim_and_fade_wav_bytes(wav_bytes, max(2.0, max_dur - 0.6), fade_out_sec=2.5)
+                wav_bytes = trim_and_fade_wav_bytes(wav_bytes, target_fill_dur, fade_out_sec=2.5)
                 trimmed = True
+            elif max_dur > 6.0 and wav_info["duration_sec"] < max_dur - 3.5 and norm_fill in ("loop", "mashup"):
+                sec_wav: bytes | None = None
+                if norm_fill == "mashup":
+                    sec_song: dict[str, Any] | None = None
+                    if secondary_vault_id and secondary_vault_id != "auto":
+                        cand = vault_by_id.get(secondary_vault_id)
+                        if cand and cand["id"] != vault_id:
+                            sec_song = cand
+                    else:
+                        # Smart auto-pick: prefer another custom song whose duration best fills the gap
+                        remaining_gap = max(10.0, target_fill_dur - wav_info["duration_sec"])
+                        cands = [v for v in vault_list if v["id"] != vault_id and v.get("source") == "custom"]
+                        if not cands:
+                            cands = [v for v in vault_list if v["id"] != vault_id]
+                        if cands:
+                            sec_song = min(
+                                cands,
+                                key=lambda v: abs(float(v.get("duration_sec") or 0.0) - remaining_gap),
+                            )
+                    if sec_song is not None:
+                        sec_wav = self._resolve_vault_wav_bytes(sec_song, slot, tools)
+                        if sec_wav is not None:
+                            used_secondary_song = sec_song
+
+                wav_bytes, fill_action = fill_short_wav_bytes(
+                    wav_bytes,
+                    target_fill_dur,
+                    fill_mode="mashup" if sec_wav is not None else "loop",
+                    secondary_wav=sec_wav,
+                    crossfade_sec=1.4,
+                    fade_out_sec=2.5,
+                )
 
             enc_kind = tools.get("encoder_kind") or "xwmaencode"
             with tempfile.TemporaryDirectory(prefix="2k14_enc_") as td:
@@ -1256,8 +1513,8 @@ class JukeboxManager:
                     encoder_kind=enc_kind,
                 )
 
-                # If packet rounding still produced 1-3 extra packets, trim 1.5s more and re-encode once
-                if xwma_parsed["packet_count"] > slot.total_packets and auto_trim_fade and max_dur > 4.0:
+                # If packet rounding still produced 1-3 extra packets, trim slightly and re-encode once
+                if xwma_parsed["packet_count"] > slot.total_packets and (auto_trim_fade or fill_action != "unchanged") and max_dur > 4.0:
                     ratio = (slot.total_packets - 1) / max(1, xwma_parsed["packet_count"])
                     safer_dur = max(2.0, inspect_wav_bytes(wav_bytes)["duration_sec"] * ratio - 0.5)
                     wav_bytes = trim_and_fade_wav_bytes(wav_bytes, safer_dur, fade_out_sec=2.5)
@@ -1269,10 +1526,11 @@ class JukeboxManager:
                         sample_rate=slot.sample_rate,
                         encoder_kind=enc_kind,
                     )
-                    trimmed = True
+                    if fill_action == "unchanged":
+                        trimmed = True
 
-            # Cache encoded .xwma if it was not trimmed
-            if not trimmed and xwma_bytes and xwma_parsed["fmt"]["block_align"] == slot.block_align:
+            # Cache encoded .xwma ONLY if unmodified (neither trimmed nor looped/mashupped)
+            if not trimmed and fill_action == "unchanged" and xwma_bytes and xwma_parsed["fmt"]["block_align"] == slot.block_align:
                 cached_xwma = self.custom_dir / f"{vault_id}.xwma"
                 cached_xwma.write_bytes(xwma_bytes)
                 song["xwma_file"] = str(cached_xwma.relative_to(self.vault_dir))
@@ -1297,19 +1555,32 @@ class JukeboxManager:
         self._write_xwma_into_slot(bin_path, slot, xwma_parsed["dpds"], xwma_parsed["data"])
 
         sm["assigned_vault_id"] = vault_id
-        sm["title"] = song["title"]
-        sm["artist"] = song["artist"]
-        if song.get("source") == "original" and song.get("origin_slot") == slot_idx:
+        sm["secondary_vault_id"] = used_secondary_song["id"] if used_secondary_song else None
+        sm["fill_tag"] = fill_action if fill_action != "unchanged" else None
+        if used_secondary_song:
+            sm["title"] = f"{song['title']} + {used_secondary_song['title']}"
+            sm["artist"] = f"{song['artist']} / {used_secondary_song['artist']}"
+        else:
+            sm["title"] = song["title"]
+            sm["artist"] = song["artist"]
+        if song.get("source") == "original" and song.get("origin_slot") == slot_idx and not used_secondary_song:
             sm["status"] = "original"
-        elif song.get("source") == "original":
+        elif song.get("source") == "original" and not used_secondary_song:
             sm["status"] = "swapped"
         else:
             sm["status"] = "custom"
         self._save_manifest(manifest)
 
         res = self.scan_jukebox(game_dir)
-        trim_msg = " (auto-trimmed with smooth fade-out to fit slot)" if trimmed else ""
-        res["patch_note"] = f"Assigned '{song['title']}' into Slot #{slot_idx + 1}{trim_msg}."
+        if fill_action == "mashup" and used_secondary_song:
+            note = f"Created 2-Song Mashup '{song['title']} + {used_secondary_song['title']}' in Slot #{slot_idx + 1} (zero silence!)."
+        elif fill_action == "looped":
+            note = f"Auto-looped '{song['title']}' with smooth crossfade to fill Slot #{slot_idx + 1} (zero silence!)."
+        elif trimmed:
+            note = f"Assigned '{song['title']}' into Slot #{slot_idx + 1} (auto-trimmed with smooth fade-out to fit slot)."
+        else:
+            note = f"Assigned '{song['title']}' into Slot #{slot_idx + 1}."
+        res["patch_note"] = note
         return res
 
     def rename_entry(
@@ -1402,6 +1673,8 @@ class JukeboxManager:
             orig_v = vault_by_id.get(orig_id, {})
             sm["status"] = "original"
             sm["assigned_vault_id"] = orig_id
+            sm["secondary_vault_id"] = None
+            sm["fill_tag"] = None
             if orig_v:
                 sm["title"] = orig_v.get("title", sm.get("title", ""))
                 sm["artist"] = orig_v.get("artist", sm.get("artist", ""))

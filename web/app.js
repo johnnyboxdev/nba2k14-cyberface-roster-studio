@@ -2584,12 +2584,47 @@ function applyJukeboxState(data) {
   }
 
   populateJukeboxTargetSlotSelect();
+  populateJukeboxMashupPartnerSelect();
   renderJukeboxSlots();
   renderJukeboxVault();
 
   if (data.patch_note) {
     showToast(data.patch_note);
   }
+}
+
+function populateJukeboxMashupPartnerSelect() {
+  const sel = $("jbMashupPartnerSelect");
+  if (!sel) return;
+  const prev = sel.value || "auto";
+  const vault = state.jukebox?.vault || [];
+  sel.innerHTML = `<option value="auto">✨ Auto-Pick Best Fit Song from Vault</option>`;
+  const custom = vault.filter((v) => v.source === "custom");
+  const orig = vault.filter((v) => v.source !== "custom");
+  if (custom.length) {
+    const grp = document.createElement("optgroup");
+    grp.label = "⭐ Your Custom Songs";
+    for (const v of custom) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = `${v.title} — ${v.artist} (${formatDuration(v.duration_sec)})`;
+      grp.appendChild(opt);
+    }
+    sel.appendChild(grp);
+  }
+  if (orig.length) {
+    const grp = document.createElement("optgroup");
+    grp.label = "📀 Original 2K14 Tracks";
+    for (const v of orig) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = `${v.title} — ${v.artist} (${formatDuration(v.duration_sec)})`;
+      grp.appendChild(opt);
+    }
+    sel.appendChild(grp);
+  }
+  sel.value = prev;
+  if (!sel.value) sel.value = "auto";
 }
 
 function populateJukeboxTargetSlotSelect() {
@@ -2649,6 +2684,8 @@ function renderJukeboxSlots() {
       : "jb-status-original";
     const badgeLabel =
       s.is_hidden ? "Hidden (Skipped)"
+      : s.fill_tag === "mashup" ? "🎛️ 2-Song Mashup"
+      : s.fill_tag === "looped" ? "🔁 Looped"
       : s.status === "custom" ? "Custom"
       : s.status === "swapped" ? "Swapped"
       : "Original";
@@ -2783,13 +2820,25 @@ function renderJukeboxVault() {
       ? `Playing in Slot ${v.active_in_slots.map((n) => `#${n}`).join(", ")}`
       : (v.source === "original" ? `Stashed (originally Slot #${(v.origin_slot ?? 0) + 1})` : "Stashed in Vault");
 
-    // Build slot destination picker
+    // Build slot destination picker with exact silence-gap / fill hints
+    const fillMode = $("jbFillModeSelect")?.value || "loop";
     let slotOpts = `<option value="">Send to Slot #...</option>`;
     for (const s of slots) {
-      const fits = !v.duration_sec || !s.max_duration_sec || v.duration_sec <= s.max_duration_sec + 0.5;
-      const fitTag = fits ? "✓ Fits" : "✂ Trim";
+      let fitTag = "✓ Exact fit";
+      if (v.duration_sec && s.max_duration_sec) {
+        const diff = s.max_duration_sec - v.duration_sec;
+        if (diff < -0.5) {
+          fitTag = `✂ Trim ${formatDuration(-diff)}`;
+        } else if (diff > 3.5) {
+          fitTag = fillMode === "mashup"
+            ? `🎛️ Mashup +${formatDuration(diff)}`
+            : fillMode === "loop"
+              ? `🔁 Loop +${formatDuration(diff)}`
+              : `⚠ ${formatDuration(diff)} silence`;
+        }
+      }
       const hiddenTag = s.is_hidden ? " [Hidden]" : "";
-      slotOpts += `<option value="${s.slot_idx}">Slot #${s.slot_number} (${formatDuration(s.max_duration_sec)}) ${fitTag}${hiddenTag}</option>`;
+      slotOpts += `<option value="${s.slot_idx}">Slot #${s.slot_number} (${formatDuration(s.max_duration_sec)}) · ${fitTag}${hiddenTag}</option>`;
     }
 
     item.innerHTML = `
@@ -2869,7 +2918,13 @@ async function hideJukeboxSlot(slotIdx) {
 
 async function assignVaultSongToSlot(slotIdx, vaultId) {
   setJukeboxError("");
-  showToast(`Patching Slot #${slotIdx + 1}...`);
+  const fillMode = $("jbFillModeSelect")?.value || "loop";
+  const secId = fillMode === "mashup" ? ($("jbMashupPartnerSelect")?.value || "auto") : null;
+  showToast(
+    fillMode === "mashup"
+      ? `Building 2-Song Mashup & patching Slot #${slotIdx + 1}...`
+      : `Patching Slot #${slotIdx + 1}...`
+  );
   try {
     const res = await fetch("/api/jukebox/assign", {
       method: "POST",
@@ -2879,6 +2934,8 @@ async function assignVaultSongToSlot(slotIdx, vaultId) {
         slot_idx: slotIdx,
         vault_id: vaultId,
         auto_trim_fade: Boolean($("jbAutoTrimCheck")?.checked ?? true),
+        fill_mode: fillMode,
+        secondary_vault_id: secId,
       }),
     });
     const data = await res.json();
@@ -3004,6 +3061,8 @@ async function uploadCustomJukeboxSong() {
 
     if (prog) prog.textContent = "⏳ Saving song into Vault" + ($("jbUploadTargetSlot")?.value ? " & patching slot..." : "...");
     const targetSlotRaw = $("jbUploadTargetSlot")?.value ?? "";
+    const fillMode = $("jbFillModeSelect")?.value || "loop";
+    const secId = fillMode === "mashup" ? ($("jbMashupPartnerSelect")?.value || "auto") : null;
     const payload = {
       game_dir: getJukeboxGameDir(),
       filename: file.name,
@@ -3014,6 +3073,8 @@ async function uploadCustomJukeboxSong() {
       duration_sec: durationSec,
       target_slot_idx: targetSlotRaw !== "" ? Number(targetSlotRaw) : null,
       auto_trim_fade: Boolean($("jbAutoTrimCheck")?.checked ?? true),
+      fill_mode: fillMode,
+      secondary_vault_id: secId,
     };
 
     const res = await fetch("/api/jukebox/upload", {
@@ -3132,6 +3193,13 @@ function setupSidebarAndJukeboxListeners() {
   if ($("jbScanBtn")) $("jbScanBtn").addEventListener("click", scanJukebox);
   if ($("jbRestoreAllBtn")) $("jbRestoreAllBtn").addEventListener("click", restoreAllJukebox);
   if ($("jbAutoDownloadToolBtn")) $("jbAutoDownloadToolBtn").addEventListener("click", autoDownloadJukeboxEncoder);
+  if ($("jbFillModeSelect")) {
+    $("jbFillModeSelect").addEventListener("change", () => {
+      const isMashup = $("jbFillModeSelect").value === "mashup";
+      if ($("jbMashupPartnerBox")) $("jbMashupPartnerBox").style.display = isMashup ? "block" : "none";
+      renderJukeboxVault();
+    });
+  }
 
   if ($("jbSlotFilters")) {
     $("jbSlotFilters").querySelectorAll(".jb-pill-btn").forEach((b) => {

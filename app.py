@@ -851,11 +851,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                             int(target_slot),
                             entry["id"],
                             auto_trim_fade=bool(body.get("auto_trim_fade", True)),
+                            fill_mode=str(body.get("fill_mode") or "loop"),
+                            secondary_vault_id=body.get("secondary_vault_id"),
                         )
                         res["uploaded_song"] = entry
                         self._send_json(res)
                         return
-                    except (ValueError, RuntimeError) as exc:
+                    except (ValueError, RuntimeError, PermissionError) as exc:
                         # Still saved safely in Vault — return Vault state + helpful error message
                         state_res = JUKEBOX.scan_jukebox(game_dir) if game_dir.exists() else {}
                         self._send_json({
@@ -876,9 +878,18 @@ class StudioHandler(BaseHTTPRequestHandler):
                 slot_idx = int(body.get("slot_idx", 0))
                 vault_id = str(body.get("vault_id") or "")
                 auto_trim = bool(body.get("auto_trim_fade", True))
+                fill_mode = str(body.get("fill_mode") or "loop")
+                secondary_vault_id = body.get("secondary_vault_id")
                 try:
-                    res = JUKEBOX.assign_vault_song_to_slot(game_dir, slot_idx, vault_id, auto_trim_fade=auto_trim)
-                except (ValueError, RuntimeError, FileNotFoundError, KeyError) as exc:
+                    res = JUKEBOX.assign_vault_song_to_slot(
+                        game_dir,
+                        slot_idx,
+                        vault_id,
+                        auto_trim_fade=auto_trim,
+                        fill_mode=fill_mode,
+                        secondary_vault_id=secondary_vault_id,
+                    )
+                except (ValueError, RuntimeError, FileNotFoundError, KeyError, PermissionError) as exc:
                     self._send_json({"error": str(exc)}, status=400)
                     return
                 self._send_json(res)
@@ -887,7 +898,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/jukebox/hide":
                 game_dir = Path(body.get("game_dir", ""))
                 slot_idx = int(body.get("slot_idx", 0))
-                res = JUKEBOX.hide_slot(game_dir, slot_idx)
+                try:
+                    res = JUKEBOX.hide_slot(game_dir, slot_idx)
+                except PermissionError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
                 res["patch_note"] = f"Hidden Slot #{slot_idx + 1} (stashed safely in your Song Vault — NBA 2K14 will skip it)."
                 self._send_json(res)
                 return

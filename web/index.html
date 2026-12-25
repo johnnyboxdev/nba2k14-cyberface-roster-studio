@@ -1086,8 +1086,28 @@
                 </label>
               </div>
               <p class="hint" style="margin-top:0;">
-                Hide any song to skip it in-game (it stays safely stashed in your Vault on the right so you can switch it back anytime!), or swap any Vault song into a slot.
+                Hide any song to stash it in your Vault (also uncheck hidden slots in NBA 2K14's <strong>Features → 2K Beats</strong> to skip them instantly), or swap any Vault song into a slot.
               </p>
+
+              <!-- Zero-Silence Short-Song Filler Bar -->
+              <div style="background:#0d131f; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+                <div class="form-row-2" style="align-items:end;">
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label for="jbFillModeSelect"><strong>If Custom Song Is Shorter Than Slot (Zero-Silence Filler):</strong></label>
+                    <select id="jbFillModeSelect">
+                      <option value="loop" selected>🔁 Auto-Loop Song to Fill Slot (Smooth Crossfade, Zero Silence)</option>
+                      <option value="mashup">🎛️ 2-Song Mashup (Crossfade into a 2nd Vault Song!)</option>
+                      <option value="silence">⏸️ Keep Short (Original Length + Trailing Silence)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" id="jbMashupPartnerBox" style="margin-bottom:0; display:none;">
+                    <label for="jbMashupPartnerSelect"><strong>2nd Song for Mashup:</strong></label>
+                    <select id="jbMashupPartnerSelect">
+                      <option value="auto">✨ Auto-Pick Best Fit Song from Vault</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
 
               <div class="jb-toolbar">
                 <div class="jb-filter-pills" id="jbSlotFilters">
