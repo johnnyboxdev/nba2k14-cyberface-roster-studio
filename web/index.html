@@ -153,6 +153,52 @@
             </label>
           </div>
 
+          <div class="hair-studio-box">
+            <h3>💇 Hairstyle Studio (Scalp Hair &amp; 3D Hair Mesh)</h3>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label for="hairStyleSelect">Scalp Hairstyle Mode (works on ANY base headshape!)</label>
+              <select id="hairStyleSelect">
+                <option value="bald">Clean Bald / Shaved</option>
+                <option value="keep_base">Keep Base Player's 3D Hair</option>
+                <option value="buzz">Short Buzz Cut</option>
+                <option value="low_fade">Low Taper Fade</option>
+                <option value="high_fade">High Fade / Crisp Lineup</option>
+                <option value="short_crop">Full Short Crew / Thick Cut</option>
+                <option value="side_part">Classic Side-Part</option>
+                <option value="receding">Veteran / Tito Hairline</option>
+              </select>
+              <small class="hint" id="hairStyleHint" style="margin:3px 0 0;">Pick a painted scalp cut (Buzz, Fade, Crew, Side-Part) on any stocky/bald base, OR choose a 3D Hair Base below!</small>
+            </div>
+
+            <div id="hairPaintControls" style="display:none; margin-bottom:10px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label>Hair Color</label>
+                <div class="hair-color-swatches" id="hairColorSwatches"></div>
+              </div>
+              <div class="slider-grid" style="grid-template-columns: 1fr;">
+                <label>Hairline Height <span id="valHairlineOffset">0</span>
+                  <input type="range" id="hairlineOffset" min="-22" max="22" step="1" value="0" />
+                </label>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:9px; margin-top:6px;">
+              <label style="display:block; font-size:11.5px; color:var(--muted); margin-bottom:6px;">
+                <strong>3D Hair Mesh Shortcuts</strong> (NBA 2K14 3D hair lives in the base <code>pngXXXX.iff</code> — click one to borrow its 3D hair &amp; headshape):
+              </label>
+              <div class="jb-filter-pills" id="hair3dCategoryPills">
+                <button type="button" class="jb-pill-btn active" data-hcat="all">All</button>
+                <button type="button" class="jb-pill-btn" data-hcat="stocky">Stocky / Chubby</button>
+                <button type="button" class="jb-pill-btn" data-hcat="spiky">Spiky / Short</button>
+                <button type="button" class="jb-pill-btn" data-hcat="long">Long / Flow</button>
+                <button type="button" class="jb-pill-btn" data-hcat="curly">Curly / Afro</button>
+                <button type="button" class="jb-pill-btn" data-hcat="unique">Flat-Top / Unique</button>
+                <button type="button" class="jb-pill-btn" data-hcat="bald">Bald</button>
+              </div>
+              <div class="hair-3d-grid" id="hair3dBasesGrid"></div>
+            </div>
+          </div>
+
           <div class="sliders-box">
             <h3>Front Alignment <small>(or drag &amp; scroll directly on canvas)</small></h3>
             <div class="slider-grid">

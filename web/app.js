@@ -41,6 +41,9 @@ const state = {
   jukeboxSlotFilter: "all",
   jukeboxVaultFilter: "all",
   jukeboxPendingFile: null,
+  // Hairstyle Studio state
+  hairColor: "#1f1c1a",
+  hairCategory: "all",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -92,6 +95,7 @@ async function init() {
   buildTendenciesUI();
   buildSigSkillsUI();
   buildGearUI();
+  buildHairstyleStudioUI();
   buildDunkSlotsUI();
   buildStarAnimShortcutsUI();
   applyArchetype("all_around_star");
@@ -1501,6 +1505,7 @@ function syncFaceToggleStates() {
 
 function getFaceParams() {
   const tattooMode = $("tattooModeSelect") ? $("tattooModeSelect").value : "auto";
+  const hairStyle = $("hairStyleSelect") ? $("hairStyleSelect").value : ($("baldModeCheck").checked ? "bald" : "keep_base");
   return {
     front_scale_x: parseFloat($("frontScaleX").value),
     front_scale_y: parseFloat($("frontScaleY").value),
@@ -1518,7 +1523,10 @@ function getFaceParams() {
     auto_stretch_uv: $("autoStretchUvCheck") ? $("autoStretchUvCheck").checked : true,
     seamless_fix: $("seamlessFixCheck") ? $("seamlessFixCheck").checked : true,
     full_uv_mode: $("fullUvModeCheck").checked,
-    bald_mode: $("baldModeCheck").checked,
+    bald_mode: hairStyle === "bald",
+    hair_style: hairStyle,
+    hair_color: state.hairColor || "#1f1c1a",
+    hairline_offset: parseFloat($("hairlineOffset")?.value ?? "0"),
     remove_tattoos: tattooMode !== "off",
     tattoo_mode: tattooMode,
     body_brightness: parseFloat($("bodyBrightness")?.value ?? "1.00"),
@@ -2090,6 +2098,10 @@ function setupEventListeners() {
     const el = $(id);
     if (!el) continue;
     el.addEventListener("change", () => {
+      if (id === "baldModeCheck" && $("hairStyleSelect")) {
+        $("hairStyleSelect").value = el.checked ? "bald" : "keep_base";
+        syncHairPaintControls();
+      }
       syncFaceToggleStates();
       if (state.frontPhotoDataUrl) generatePreview();
     });
@@ -3178,6 +3190,156 @@ function setupSidebarAndJukeboxListeners() {
       if ($("jukeboxPlayerBar")) $("jukeboxPlayerBar").style.display = "none";
     });
   }
+}
+
+// ============================================================================
+// HAIRSTYLE STUDIO (SCALP HAIR PAINTER + 3D HAIR MESH BASE PICKER)
+// ============================================================================
+
+function syncHairPaintControls() {
+  const sel = $("hairStyleSelect");
+  const paintBox = $("hairPaintControls");
+  const hint = $("hairStyleHint");
+  if (!sel) return;
+  const val = sel.value;
+  if ($("baldModeCheck")) {
+    $("baldModeCheck").checked = (val === "bald");
+  }
+  const isPainted = val !== "bald" && val !== "keep_base";
+  if (paintBox) paintBox.style.display = isPainted ? "block" : "none";
+
+  const meta = (state.config?.scalp_hairstyles || []).find((h) => h.id === val);
+  if (hint && meta) {
+    hint.textContent = meta.desc;
+  }
+}
+
+function renderHair3dBasesGrid() {
+  const grid = $("hair3dBasesGrid");
+  if (!grid) return;
+  const list = state.config?.hairstyle_bases || [];
+  const cat = state.hairCategory || "all";
+  const currentPath = ($("baseIffSelect")?.value || "").toLowerCase();
+
+  const filtered = cat === "all" ? list : list.filter((item) => item.category === cat);
+  grid.innerHTML = "";
+
+  for (const item of filtered) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const isSelected = currentPath.endsWith(`png${item.id}.iff`);
+    btn.className = `hair-3d-card${isSelected ? " selected" : ""}`;
+    btn.title = `${item.name} (png${item.id}.iff) — ${item.note}`;
+    btn.innerHTML = `
+      <strong>${escapeHtml(item.hair)}</strong>
+      <span>${escapeHtml(item.name)} (<code>png${escapeHtml(item.id)}</code>)</span>
+    `;
+    btn.addEventListener("click", async () => {
+      const bases = state.scan?.available_bases || [];
+      const match = bases.find((b) => b.id === item.id);
+      if (!match) {
+        showToast(`png${item.id}.iff (${item.name}) was not found in your NBA 2K14 folder. Click Scan Game & Roster first!`);
+        return;
+      }
+      if ($("baseIffFilter")) $("baseIffFilter").value = "";
+      renderBaseHeadshapesDropdown("");
+      $("baseIffSelect").value = match.path;
+      if ($("baseIffNote")) {
+        $("baseIffNote").textContent = `${item.name} (png${item.id}.iff) — ${item.hair}: ${item.note}`;
+      }
+
+      if ($("hairStyleSelect") && item.recommended_scalp) {
+        $("hairStyleSelect").value = item.recommended_scalp;
+        syncHairPaintControls();
+      }
+      renderHair3dBasesGrid();
+      await loadBaseGhost(match.path);
+      if (state.frontPhotoDataUrl) generatePreview();
+      showToast(`3D Hairstyle Base set to ${item.name} — ${item.hair}!`);
+    });
+    grid.appendChild(btn);
+  }
+}
+
+function buildHairstyleStudioUI() {
+  const sel = $("hairStyleSelect");
+  const styles = state.config?.scalp_hairstyles || [];
+  if (sel && styles.length) {
+    sel.innerHTML = "";
+    for (const s of styles) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s.label;
+      sel.appendChild(opt);
+    }
+    sel.value = $("baldModeCheck")?.checked ? "bald" : "keep_base";
+    sel.addEventListener("change", () => {
+      syncHairPaintControls();
+      if (state.frontPhotoDataUrl) generatePreview();
+    });
+  }
+
+  // Hair color swatches + custom color picker
+  const swBox = $("hairColorSwatches");
+  const colors = state.config?.hair_color_presets || [];
+  if (swBox && colors.length) {
+    swBox.innerHTML = "";
+    for (const c of colors) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `hair-swatch-btn${c.hex.toLowerCase() === state.hairColor.toLowerCase() ? " active" : ""}`;
+      btn.style.background = c.hex;
+      btn.title = c.label;
+      btn.addEventListener("click", () => {
+        state.hairColor = c.hex;
+        swBox.querySelectorAll(".hair-swatch-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        const customInput = $("hairCustomColorInput");
+        if (customInput) customInput.value = c.hex;
+        if (state.frontPhotoDataUrl) generatePreview();
+      });
+      swBox.appendChild(btn);
+    }
+    const customPicker = document.createElement("input");
+    customPicker.type = "color";
+    customPicker.id = "hairCustomColorInput";
+    customPicker.value = state.hairColor;
+    customPicker.title = "Custom hair color";
+    customPicker.style.cssText = "width:28px; height:24px; padding:0; border:1px solid var(--border); border-radius:6px; background:transparent; cursor:pointer;";
+    customPicker.addEventListener("input", () => {
+      state.hairColor = customPicker.value;
+      swBox.querySelectorAll(".hair-swatch-btn").forEach((b) => b.classList.remove("active"));
+      if (state.frontPhotoDataUrl) generatePreview();
+    });
+    swBox.appendChild(customPicker);
+  }
+
+  // Hairline height slider
+  const hl = $("hairlineOffset");
+  if (hl) {
+    hl.addEventListener("input", () => {
+      if ($("valHairlineOffset")) $("valHairlineOffset").textContent = hl.value;
+      if (state.frontPhotoDataUrl) {
+        clearTimeout(hl._t);
+        hl._t = setTimeout(() => generatePreview(), 160);
+      }
+    });
+  }
+
+  // Category filter pills for 3D Hair Mesh shortcuts
+  const catPills = $("hair3dCategoryPills");
+  if (catPills) {
+    catPills.querySelectorAll(".jb-pill-btn[data-hcat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        catPills.querySelectorAll(".jb-pill-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.hairCategory = btn.dataset.hcat;
+        renderHair3dBasesGrid();
+      });
+    });
+  }
+
+  syncHairPaintControls();
+  renderHair3dBasesGrid();
 }
 
 init();

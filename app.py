@@ -26,6 +26,8 @@ from urllib.parse import parse_qs, urlparse
 from PIL import Image
 
 from core.face_pipeline import (
+    HAIR_COLOR_PRESETS,
+    SCALP_HAIRSTYLES,
     UV_LANDMARKS,
     extract_face_neck_rgb,
     generate_cyberface_textures,
@@ -62,7 +64,8 @@ RECOMMENDED_BASES = [
     {"id": "0195", "file": "png0195.iff", "name": "Kobe Bryant", "note": "Symmetrical chiseled bald headshape"},
     {"id": "1443", "file": "png1443.iff", "name": "Glen Davis", "note": "Bald dome, full round cheeks & broad jaw (Best stocky/Boss Atan shape)"},
     {"id": "1386", "file": "png1386.iff", "name": "Chuck Hayes", "note": "Round bald head, full cheeks, compact nose & stocky neck"},
-    {"id": "1260", "file": "png1260.iff", "name": "Raymond Felton", "note": "Rounder guard face with clean shaved scalp"},
+    {"id": "1260", "file": "png1260.iff", "name": "Raymond Felton", "note": "Rounder chubby guard face with short buzz cut"},
+    {"id": "1033", "file": "png1033.iff", "name": "Boris Diaw", "note": "Chubby stocky build, fuller cheeks & short hair (Best Mr. Long Bomb build)"},
     {"id": "1169", "file": "png1169.iff", "name": "Jameer Nelson", "note": "Compact round bald guard headshape"},
     {"id": "0198", "file": "png0198.iff", "name": "Derek Fisher", "note": "Clean bald dome with wider athletic jaw"},
     {"id": "0822", "file": "png0822.iff", "name": "Zach Randolph", "note": "Broad rugged bald headshape"},
@@ -71,6 +74,50 @@ RECOMMENDED_BASES = [
     {"id": "0802", "file": "png0802.iff", "name": "Shane Battier", "note": "Lean face, straight nose, clean headshape"},
     {"id": "0816", "file": "png0816.iff", "name": "Richard Jefferson", "note": "Smooth bald dome, angular jawline"},
     {"id": "0567", "file": "png0567.iff", "name": "Corey Maggette", "note": "Chiseled muscular bald headshape"},
+]
+
+# Verified retail NBA 2K14 3D Hair + Headshape shortcuts (every ID verified from Roster1.ROS)
+HAIRSTYLE_BASES = [
+    # Stocky / Chubby + Hair
+    {"id": "1033", "name": "Boris Diaw", "category": "stocky", "hair": "Short Buzz + Chubby Stocky", "recommended_scalp": "keep_base", "note": "Chubby cheeks & stocky shooter build"},
+    {"id": "1260", "name": "Raymond Felton", "category": "stocky", "hair": "Short Crop + Chubby Guard", "recommended_scalp": "keep_base", "note": "Round chubby guard cheeks & neck"},
+    {"id": "1431", "name": "Jared Dudley", "category": "stocky", "hair": "Short Buzz + Soft Round Face", "recommended_scalp": "keep_base", "note": "Soft round face & regular stocky frame"},
+    {"id": "2464", "name": "Jared Sullinger", "category": "stocky", "hair": "Short Fade + Heavy Build", "recommended_scalp": "keep_base", "note": "Wide full cheeks & thick stocky build"},
+    {"id": "1357", "name": "Kyle Lowry", "category": "stocky", "hair": "Short Buzz + Stocky Guard", "recommended_scalp": "keep_base", "note": "Compact bulldog guard build"},
+    # Spiky / Styled Short Hair (Great for Filipino / Asian hair!)
+    {"id": "1894", "name": "Jeremy Lin", "category": "spiky", "hair": "Spiky Textured Short Hair", "recommended_scalp": "keep_base", "note": "Clean 3D spiky Asian hair & lean jaw"},
+    {"id": "1555", "name": "Goran Dragic", "category": "spiky", "hair": "Thick Spiky Crew Cut", "recommended_scalp": "keep_base", "note": "Full dark short styled 3D hair"},
+    {"id": "2135", "name": "Jimmer Fredette", "category": "spiky", "hair": "Short Swept Crew Cut", "recommended_scalp": "keep_base", "note": "Clean short 3D hair & fuller cheeks"},
+    {"id": "2177", "name": "Chandler Parsons", "category": "spiky", "hair": "Side-Part / Slicked Top", "recommended_scalp": "keep_base", "note": "Modern barbershop side-part & swept top"},
+    {"id": "1809", "name": "Gordon Hayward", "category": "spiky", "hair": "Classic Short Swept Hair", "recommended_scalp": "keep_base", "note": "Clean classic short 3D hair"},
+    {"id": "1601", "name": "Ricky Rubio", "category": "spiky", "hair": "Thick Shaggy Mop Top", "recommended_scalp": "keep_base", "note": "Fuller dark messy 3D hair"},
+    {"id": "1344", "name": "J.J. Redick", "category": "spiky", "hair": "Neat Short Ivy Cut", "recommended_scalp": "keep_base", "note": "Trim short classic basketball cut"},
+    {"id": "1317", "name": "Jose Calderon", "category": "spiky", "hair": "Classic Short Dark Hair", "recommended_scalp": "keep_base", "note": "Natural medium-short dark hair"},
+    # Messy / Wavy / Long Flow
+    {"id": "0358", "name": "Steve Nash", "category": "long", "hair": "Medium Swept Flow", "recommended_scalp": "keep_base", "note": "Classic messy swept-back 3D flow"},
+    {"id": "0349", "name": "Dirk Nowitzki", "category": "long", "hair": "Wavy Medium-Long Flow", "recommended_scalp": "keep_base", "note": "Wavy 3D medium hair"},
+    {"id": "1126", "name": "Kyle Korver", "category": "long", "hair": "Thick Swept Fringe", "recommended_scalp": "keep_base", "note": "Full thick 3D swept-forward hair"},
+    {"id": "1451", "name": "Luis Scola", "category": "long", "hair": "Long Shoulder-Length Hair", "recommended_scalp": "keep_base", "note": "Full long dark 3D flowing hair"},
+    {"id": "2699", "name": "Kelly Olynyk", "category": "long", "hair": "Long Surfer Flow", "recommended_scalp": "keep_base", "note": "Long flowing hair"},
+    {"id": "1418", "name": "Joakim Noah", "category": "long", "hair": "Man-Bun / Tied Ponytail", "recommended_scalp": "keep_base", "note": "3D tied-back ponytail / man-bun"},
+    # Curly / Mini-Fro / Big Afro
+    {"id": "1612", "name": "Stephen Curry", "category": "curly", "hair": "Short Tapered Curly", "recommended_scalp": "keep_base", "note": "Clean short curly fade"},
+    {"id": "2137", "name": "Klay Thompson", "category": "curly", "hair": "Short Curly Top", "recommended_scalp": "keep_base", "note": "Classic short curly/wavy top"},
+    {"id": "1600", "name": "Blake Griffin", "category": "curly", "hair": "Short Textured Curly", "recommended_scalp": "keep_base", "note": "Short curly crop"},
+    {"id": "1179", "name": "Anderson Varejao", "category": "curly", "hair": "Wild Curly Mop", "recommended_scalp": "keep_base", "note": "Big wild 3D curly mop"},
+    {"id": "1521", "name": "Robin Lopez", "category": "curly", "hair": "Giant 3D Afro / Sideshow", "recommended_scalp": "keep_base", "note": "Huge iconic 3D curly afro"},
+    # High-Top / Faux-Hawk / Dreads / Cornrows
+    {"id": "2146", "name": "Iman Shumpert", "category": "unique", "hair": "Tall 90s Flat-Top", "recommended_scalp": "keep_base", "note": "Iconic tall 3D flat-top fade"},
+    {"id": "2162", "name": "Norris Cole", "category": "unique", "hair": "High-Top Fade", "recommended_scalp": "keep_base", "note": "Clean high-top fade"},
+    {"id": "1608", "name": "Brandon Jennings", "category": "unique", "hair": "Faux-Hawk / Gumby Fade", "recommended_scalp": "keep_base", "note": "Sharp faux-hawk fade"},
+    {"id": "2153", "name": "Kenneth Faried", "category": "unique", "hair": "3D Dreadlocks", "recommended_scalp": "keep_base", "note": "Full 3D dreadlocks"},
+    {"id": "2143", "name": "Kawhi Leonard", "category": "unique", "hair": "3D Cornrows", "recommended_scalp": "keep_base", "note": "Clean 3D cornrows"},
+    {"id": "0984", "name": "Chris Andersen", "category": "unique", "hair": "Spiky Mohawk (Birdman)", "recommended_scalp": "keep_base", "note": "3D spiky mohawk"},
+    # Bald / Shaved
+    {"id": "0839", "name": "Tony Parker", "category": "bald", "hair": "Clean Bald (Lean Jaw)", "recommended_scalp": "bald", "note": "Clean shaved dome, lean jawline"},
+    {"id": "1443", "name": "Glen Davis", "category": "bald", "hair": "Clean Bald (Chubby Round)", "recommended_scalp": "bald", "note": "Full round cheeks & bald dome"},
+    {"id": "1386", "name": "Chuck Hayes", "category": "bald", "hair": "Clean Bald (Stocky)", "recommended_scalp": "bald", "note": "Round stocky bald head"},
+    {"id": "0013", "name": "Ray Allen", "category": "bald", "hair": "Clean Bald (Balanced)", "recommended_scalp": "bald", "note": "Smooth balanced bald headshape"},
 ]
 
 STAR_ANIMATION_SHORTCUTS = [
@@ -291,6 +338,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "gear_options": GEAR_OPTIONS,
                 "gear_presets": GEAR_PRESETS,
                 "goggles_headshapes": GOGGLES_HEADSHAPES,
+                "hairstyle_bases": HAIRSTYLE_BASES,
+                "scalp_hairstyles": SCALP_HAIRSTYLES,
+                "hair_color_presets": HAIR_COLOR_PRESETS,
                 "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,

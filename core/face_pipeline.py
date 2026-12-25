@@ -25,6 +25,30 @@ UV_LANDMARKS = {
     "right_ear": (416.0, 222.0),
 }
 
+SCALP_HAIRSTYLES: list[dict[str, str]] = [
+    {"id": "bald", "label": "Clean Bald / Shaved", "desc": "Smooth bald dome — removes all base hair & stubble"},
+    {"id": "keep_base", "label": "Keep Base Player's 3D Hair", "desc": "Preserves the selected pngXXXX.iff's real 3D hair & scalp texture"},
+    {"id": "buzz", "label": "Short Buzz Cut", "desc": "Even close-cropped buzz across crown, sides & back"},
+    {"id": "low_fade", "label": "Low Taper Fade", "desc": "Full short top smoothly tapering into clean sides & temples"},
+    {"id": "high_fade", "label": "High Fade / Crisp Lineup", "desc": "Sharp barbershop hairline on top with shaved sides & back"},
+    {"id": "short_crop", "label": "Full Short Crew / Thick Cut", "desc": "Full thick hair wrapping crown, temples & nape (great for stocky bases)"},
+    {"id": "side_part", "label": "Classic Side-Part", "desc": "Full dark short top with a clean natural side-part"},
+    {"id": "receding", "label": "Veteran / Tito Hairline", "desc": "Higher temple recession with classic short hair on top & back"},
+]
+
+HAIR_COLOR_PRESETS: list[dict[str, str]] = [
+    {"id": "jet_black", "label": "Jet Black", "hex": "#141313"},
+    {"id": "natural_black", "label": "Natural Black", "hex": "#211d1b"},
+    {"id": "dark_brown", "label": "Dark Brown", "hex": "#3a271a"},
+    {"id": "chestnut", "label": "Chestnut Brown", "hex": "#5e3e26"},
+    {"id": "light_brown", "label": "Light Brown", "hex": "#825b38"},
+    {"id": "dirty_blonde", "label": "Dirty Blonde", "hex": "#ad8b52"},
+    {"id": "salt_pepper", "label": "Salt & Pepper", "hex": "#5c5a58"},
+    {"id": "silver_gray", "label": "Silver / Gray", "hex": "#9ea4ad"},
+    {"id": "bleach_blonde", "label": "Bleach Blonde", "hex": "#dfc87e"},
+    {"id": "ginger", "label": "Auburn / Red", "hex": "#8d3c23"},
+]
+
 
 def _transform_photo_onto_uv(
     photo: Image.Image,
@@ -829,6 +853,217 @@ def _suppress_non_skin_border(
     return out_mask.filter(ImageFilter.GaussianBlur(radius=5))
 
 
+def _parse_hex_rgb(hex_str: str, default: tuple[int, int, int] = (28, 25, 23)) -> tuple[int, int, int]:
+    s = (hex_str or "").strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except ValueError:
+            pass
+    return default
+
+
+def _apply_scalp_hairstyle(
+    preview_rgb: Image.Image,
+    *,
+    hair_style: str,
+    hair_color: str = "#1f1c1a",
+    hairline_offset: float = 0.0,
+) -> tuple[Image.Image, Image.Image | None]:
+    """
+    Synthesize realistic, seamless scalp hair directly onto the 512x512 NBA 2K14 head UV
+    (crown, forehead hairline, temples, above/behind ears, and back-of-head nape).
+
+    Strictly left-right symmetric at the x=0 <-> x=511 wrap boundary so the back of the head
+    never gets a vertical seam, and stops well above the neck seam (y >= 365).
+    Returns (updated_rgb, hair_alpha_mask).
+    """
+    style = (hair_style or "bald").strip().lower()
+    if style in ("bald", "keep_base", ""):
+        return preview_rgb, None
+
+    hr, hg, hb = _parse_hex_rgb(hair_color)
+    salt_pepper = style == "receding" or (abs(hr - hg) < 8 and abs(hg - hb) < 8 and 65 <= hr <= 130)
+    hl_shift = max(-26.0, min(26.0, float(hairline_offset)))
+
+    mask = Image.new("L", (UV_SIZE, UV_SIZE), 0)
+    mpx = mask.load()
+
+    # For each UV pixel (x, y), compute symmetric horizontal distance `u` from center front (x=255.5):
+    #   u = 0.0  -> center forehead / face midline
+    #   u ~ 0.35 -> temples (x ~ 166 / 345)
+    #   u ~ 0.63 -> ears (x ~ 94 / 416, y ~ 218)
+    #   u = 1.0  -> back of head wrap seam (x=0 / 511)
+    for y in range(UV_SIZE):
+        if y > 355:
+            continue
+        for x in range(UV_SIZE):
+            u = abs(x - 255.5) / 255.5  # 0 (front center) -> 1 (back center)
+
+            # Determine lower hair boundary y_lim(u) and edge softness & density per hairstyle
+            if style == "high_fade":
+                # Sharp crisp lineup across forehead (u < 0.34), rises cleanly above temples/sides
+                if u < 0.34:
+                    y_lim = 114.0 + hl_shift + 4.0 * (u / 0.34) ** 2
+                    feather = 7.0
+                    density = 0.94
+                elif u < 0.52:
+                    t = (u - 0.34) / 0.18
+                    y_lim = (118.0 + hl_shift) * (1.0 - t) + (108.0 + hl_shift * 0.6) * t
+                    feather = 18.0
+                    density = 0.94 - 0.40 * t
+                else:
+                    t = (u - 0.52) / 0.48
+                    y_lim = 108.0 + hl_shift * 0.5 + 32.0 * t
+                    feather = 28.0
+                    density = 0.54 - 0.18 * t
+
+            elif style == "low_fade":
+                # Full top + temples, tapering smoothly down the sides & back
+                if u < 0.38:
+                    y_lim = 116.0 + hl_shift + 10.0 * (u / 0.38) ** 2
+                    feather = 12.0
+                    density = 0.92
+                elif u < 0.58:
+                    t = (u - 0.38) / 0.20
+                    y_lim = 126.0 + hl_shift + 58.0 * t
+                    feather = 22.0
+                    density = 0.92 - 0.28 * t
+                else:
+                    t = (u - 0.58) / 0.42
+                    y_lim = 184.0 + 78.0 * t
+                    feather = 32.0
+                    density = 0.68 - 0.16 * t
+
+            elif style == "receding":
+                # Classic veteran / Tito hairline: higher V-recession at temples (u ~ 0.32), fuller sides & back
+                temple_dip = math.exp(-((u - 0.30) / 0.14) ** 2) * 26.0
+                if u < 0.46:
+                    y_lim = 106.0 + hl_shift - temple_dip + 14.0 * (u / 0.46) ** 2
+                    feather = 15.0
+                    density = 0.84
+                elif u < 0.68:
+                    t = (u - 0.46) / 0.22
+                    y_lim = 120.0 + hl_shift * 0.6 + 98.0 * t
+                    feather = 18.0
+                    density = 0.86
+                else:
+                    t = (u - 0.68) / 0.32
+                    y_lim = 218.0 + 82.0 * t
+                    feather = 20.0
+                    density = 0.88
+
+            elif style == "buzz":
+                # Even short buzz cut wrapping cleanly over forehead, temples, around ears & back nape
+                if u < 0.36:
+                    y_lim = 114.0 + hl_shift + 8.0 * (u / 0.36) ** 2
+                    feather = 14.0
+                    density = 0.72
+                elif u < 0.56:
+                    t = (u - 0.36) / 0.20
+                    y_lim = 122.0 + hl_shift + 68.0 * t
+                    feather = 16.0
+                    density = 0.70
+                else:
+                    t = (u - 0.56) / 0.44
+                    y_lim = 190.0 + 98.0 * t
+                    feather = 20.0
+                    density = 0.72
+
+            else:
+                # "short_crop" or "side_part": rich full short crew/classic cut covering crown, temples & nape
+                if u < 0.38:
+                    y_lim = 122.0 + hl_shift + 12.0 * (u / 0.38) ** 2
+                    feather = 12.0
+                    density = 0.95
+                elif u < 0.58:
+                    t = (u - 0.38) / 0.20
+                    y_lim = 134.0 + hl_shift + 62.0 * t
+                    feather = 14.0
+                    density = 0.93
+                else:
+                    t = (u - 0.58) / 0.42
+                    y_lim = 196.0 + 114.0 * t
+                    feather = 18.0
+                    density = 0.94
+
+            # Carve clean notch around ear region so hair never paints over the ears (ears ~ x=94/416, y=218)
+            ear_dx = (u - 0.635) / 0.085
+            ear_dy = (y - 218.0) / 36.0
+            ear_dist2 = ear_dx * ear_dx + ear_dy * ear_dy
+            ear_cut = 1.0
+            if ear_dist2 < 1.35:
+                ear_cut = max(0.0, min(1.0, (ear_dist2 - 0.65) / 0.70))
+
+            # Vertical fade near y_lim
+            if y <= y_lim - feather:
+                alpha = density
+            elif y < y_lim + feather:
+                t = (y - (y_lim - feather)) / max(1.0, 2.0 * feather)
+                # Smoothstep falloff
+                alpha = density * (1.0 - (3.0 * t * t - 2.0 * t * t * t))
+            else:
+                alpha = 0.0
+
+            # Taper sides lightly toward the bottom edge for fades
+            if style in ("low_fade", "high_fade") and y > 135 and u > 0.42:
+                fade_t = min(1.0, (y - 135.0) / 140.0)
+                alpha *= max(0.0, 1.0 - fade_t * (0.78 if style == "high_fade" else 0.55))
+
+            alpha *= ear_cut
+            if alpha > 0.005:
+                mpx[x, y] = max(0, min(255, int(round(alpha * 255.0))))
+
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=2.2))
+    mpx = mask.load()
+
+    out = preview_rgb.copy()
+    opx = out.load()
+
+    for y in range(UV_SIZE):
+        for x in range(UV_SIZE):
+            mv = mpx[x, y]
+            if mv == 0:
+                continue
+            alpha = mv / 255.0
+            # Multi-frequency vertical/angled hair strand texture (strictly symmetric across x=0/511!)
+            sx = min(x, UV_SIZE - 1 - x)
+            strand1 = math.sin(sx * 1.45 + math.sin(y * 0.08) * 2.2)
+            strand2 = math.sin(sx * 3.10 - y * 0.14)
+            micro = ((((sx * 53 + y * 97) ^ (sx * (y + 11))) & 15) - 7.5) / 7.5
+            # Natural crown highlight (slight sheen on top of head around y=35..95)
+            crown_hi = max(0.0, 1.0 - abs(y - 62.0) / 55.0) * 14.0
+            # Slight root shadow near hairline
+            strand_delta = strand1 * 7.5 + strand2 * 4.5 + micro * 5.0 + crown_hi
+
+            # Subtle classic side-part line around x=188 (left temple) for side_part style
+            part_boost = 0.0
+            if style == "side_part" and 28 <= y <= 118:
+                part_x = 186.0 + (y - 28.0) * 0.12
+                dp = abs(x - part_x)
+                if dp < 3.5:
+                    part_boost = (1.0 - dp / 3.5) * 0.55
+
+            # Optional salt-and-pepper silver flecks
+            fleck = 0.0
+            if salt_pepper and (((sx * 31 + y * 71) ^ (sx * y)) & 15) == 0:
+                fleck = 42.0
+
+            tr = max(6.0, min(248.0, hr + strand_delta + fleck))
+            tg = max(6.0, min(246.0, hg + strand_delta * 0.96 + fleck))
+            tb = max(6.0, min(244.0, hb + strand_delta * 0.92 + fleck))
+
+            orig = opx[x, y]
+            eff_a = alpha * (1.0 - part_boost)
+            opx[x, y] = (
+                int(round(orig[0] * (1.0 - eff_a) + tr * eff_a)),
+                int(round(orig[1] * (1.0 - eff_a) + tg * eff_a)),
+                int(round(orig[2] * (1.0 - eff_a) + tb * eff_a)),
+            )
+
+    return out, mask
+
+
 def generate_cyberface_textures(
     front_photo: Image.Image,
     side_photo: Image.Image | None,
@@ -860,7 +1095,15 @@ def generate_cyberface_textures(
     s_blend = float(params.get("side_blend", 0.75))
     s_facing_right = bool(params.get("side_facing_right", True))
 
-    bald_mode = bool(params.get("bald_mode", True))
+    hair_style = str(params.get("hair_style") or "").strip().lower()
+    if not hair_style:
+        hair_style = "bald" if bool(params.get("bald_mode", True)) else "keep_base"
+    hair_color = str(params.get("hair_color") or "#1f1c1a")
+    hairline_offset = float(params.get("hairline_offset", 0.0))
+    # Build clean scalp base whenever bald OR painting a custom scalp hairstyle
+    use_clean_scalp_base = (hair_style != "keep_base")
+    bald_mode = (hair_style == "bald")
+
     full_uv_mode = bool(params.get("full_uv_mode", False))
     auto_stretch_uv = bool(params.get("auto_stretch_uv", True))
     seamless_fix = bool(params.get("seamless_fix", True))
@@ -887,8 +1130,8 @@ def generate_cyberface_textures(
     front_uv = _apply_tone_adjustments(front_uv, warmth=warmth, brightness=brightness, contrast=contrast)
     skin_rgb = _estimate_skin_rgb(front_uv)
 
-    # 2. Build clean bald head + neck base (or skin-matched hair base) matching user's real skin tone
-    if full_uv_mode or bald_mode or base_diffuse is None:
+    # 2. Build clean bald head + neck base (or skin-matched base with original 3D hair texture)
+    if full_uv_mode or use_clean_scalp_base or base_diffuse is None:
         composed = _build_bald_head_base(skin_rgb, base_ao=base_ao, warmth=0.0, brightness=1.0)
     else:
         composed = _color_match_layer(
@@ -955,7 +1198,7 @@ def generate_cyberface_textures(
             inner_face_mask = _make_feathered_ellipse_mask((162, 126, 350, 338), blur_radius=14, strength=1.0)
 
         front_mask = ImageChops.lighter(outer_face_mask, inner_face_mask)
-        if bald_mode:
+        if use_clean_scalp_base:
             top_fade = Image.new("L", (UV_SIZE, UV_SIZE), 255)
             tpx = top_fade.load()
             for y in range(0, 146):
@@ -970,6 +1213,16 @@ def generate_cyberface_textures(
 
     preview_rgb = composed.convert("RGB")
 
+    # 5b. Apply procedural scalp hairstyle overlay if selected (buzz, fades, short crop, side-part, receding)
+    hair_mask: Image.Image | None = None
+    if not full_uv_mode and hair_style not in ("bald", "keep_base"):
+        preview_rgb, hair_mask = _apply_scalp_hairstyle(
+            preview_rgb,
+            hair_style=hair_style,
+            hair_color=hair_color,
+            hairline_offset=hairline_offset,
+        )
+
     # 6. Seamless Back-of-Head (x=0 <-> x=511) & Neck-to-Body Harmonization
     body_target_rgb = skin_rgb
     if seamless_fix:
@@ -977,8 +1230,11 @@ def generate_cyberface_textures(
         neck_y = 394 if full_uv_mode else 376
         preview_rgb, body_target_rgb = _heal_neck_seam(preview_rgb, skin_rgb, neck_start_y=neck_y)
 
-    # 7. Attach NBA 2K14 DXT5 specular alpha channel
-    spec_alpha = _build_clean_specular_alpha(base_diffuse, bald_mode=bald_mode)
+    # 7. Attach NBA 2K14 DXT5 specular alpha channel (matte down hair pixels so hair doesn't look glossy)
+    spec_alpha = _build_clean_specular_alpha(base_diffuse, bald_mode=use_clean_scalp_base)
+    if hair_mask is not None:
+        matte = Image.new("L", (UV_SIZE, UV_SIZE), 18)
+        spec_alpha = Image.composite(matte, spec_alpha, hair_mask)
     face_diffuse = preview_rgb.convert("RGBA")
     face_diffuse.putalpha(spec_alpha)
 

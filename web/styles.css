@@ -1466,6 +1466,92 @@ input[type="color"] {
   color: var(--muted);
 }
 
+/* Hairstyle Studio inside Face Studio */
+.hair-studio-box {
+  margin-top: 12px;
+  padding: 12px 13px;
+  background: #0f1624;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.hair-studio-box h3 {
+  margin: 0 0 8px !important;
+}
+
+.hair-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.hair-swatch-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.hair-swatch-btn:hover {
+  transform: scale(1.12);
+  border-color: var(--accent-2);
+}
+
+.hair-swatch-btn.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.45);
+  transform: scale(1.12);
+}
+
+.hair-3d-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 3px;
+  margin-top: 8px;
+}
+
+.hair-3d-card {
+  text-align: left;
+  background: #131c2e;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.hair-3d-card:hover {
+  border-color: var(--accent-2);
+  background: #18253c;
+}
+
+.hair-3d-card.selected {
+  border-color: var(--accent);
+  background: rgba(249, 115, 22, 0.16);
+}
+
+.hair-3d-card strong {
+  display: block;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.hair-3d-card span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
 @media (max-width: 1140px) {
   .app-shell { flex-direction: column; }
   .app-sidebar {
