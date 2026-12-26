@@ -532,19 +532,60 @@ def _build_clean_specular_alpha(base_diffuse: Image.Image | None, bald_mode: boo
     return clean_a
 
 
+def _generate_fresh_green_normal_map(
+    new_diffuse_rgb: Image.Image,
+    strength: float = 1.0,
+) -> Image.Image:
+    """
+    Generate a clean, brand-new NBA 2K14 green normal map (DXT5nm swizzled:
+    R=0, G=128-dh/dx [Nx], B=0, A=128+dh/dy [Ny]) directly from the custom face
+    diffuse texture so base-player beard/wrinkle bumps vanish and normals stay
+    100% aligned with Full UV textures & custom Blender UV edits.
+    """
+    src = new_diffuse_rgb.convert("RGB").resize((UV_SIZE, UV_SIZE), Image.Resampling.BILINEAR)
+    gray = src.convert("L")
+    # Gently lift jet-black hair shadows (<42) so hairlines don't create harsh specular cliffs
+    lut = [int(round(34 + (i / 42.0) * 8)) if i < 42 else i for i in range(256)]
+    h_soft = gray.point(lut)
+
+    h_fine = h_soft.filter(ImageFilter.GaussianBlur(radius=0.9))
+    h_med = h_soft.filter(ImageFilter.GaussianBlur(radius=2.8))
+
+    s = max(0.15, min(2.0, float(strength)))
+    scale_f = 5.2 / s
+    scale_m = 2.8 / s
+
+    kx_f = ImageFilter.Kernel((3, 3), (1, 0, -1, 2, 0, -2, 1, 0, -1), scale=scale_f, offset=128)
+    ky_f = ImageFilter.Kernel((3, 3), (1, 2, 1, 0, 0, 0, -1, -2, -1), scale=scale_f, offset=128)
+    kx_m = ImageFilter.Kernel((3, 3), (1, 0, -1, 2, 0, -2, 1, 0, -1), scale=scale_m, offset=128)
+    ky_m = ImageFilter.Kernel((3, 3), (1, 2, 1, 0, 0, 0, -1, -2, -1), scale=scale_m, offset=128)
+
+    g_ch = Image.blend(h_fine.filter(kx_f), h_med.filter(kx_m), 0.55)
+    a_ch = Image.blend(h_fine.filter(ky_f), h_med.filter(ky_m), 0.55)
+
+    # Neutral 3px outer border prevents wrap-seam artifacts at the back of the head
+    for ch in (g_ch, a_ch):
+        ImageDraw.Draw(ch).rectangle((0, 0, UV_SIZE - 1, UV_SIZE - 1), outline=128, width=3)
+
+    zero_ch = Image.new("L", (UV_SIZE, UV_SIZE), 0)
+    return Image.merge("RGBA", (zero_ch, g_ch, zero_ch, a_ch))
+
+
 def _enhance_green_normal_map(
     base_normal: Image.Image | None,
     new_diffuse_rgb: Image.Image,
     bald_mode: bool = True,
     detail_strength: float = 0.35,
+    fresh_normal: bool = True,
 ) -> Image.Image:
     """
-    Adapt the base NBA 2K14 green normal map (DXT5nm: G=Y, A=X) by:
-    1) Smoothing out base hair/beard bump noise when bald_mode is enabled.
-    2) Subtly injecting facial micro-detail (brows, nose, lips) from the new diffuse luminance.
+    Build an NBA 2K14 green normal map (DXT5nm: R=0, G=Nx, B=0, A=Ny).
+    When fresh_normal=True (default), synthesizes a brand-new normal map directly
+    from new_diffuse_rgb so base beard/wrinkle bumps are removed and Blender UV
+    alignments match 100%. Otherwise adapts base_normal cleanly.
     """
-    if base_normal is None:
-        return Image.new("RGBA", (UV_SIZE, UV_SIZE), (128, 128, 128, 128))
+    if fresh_normal or base_normal is None:
+        return _generate_fresh_green_normal_map(new_diffuse_rgb, strength=0.95)
 
     norm = base_normal.convert("RGBA").resize((UV_SIZE, UV_SIZE), Image.Resampling.BILINEAR)
     if bald_mode:
@@ -560,9 +601,8 @@ def _enhance_green_normal_map(
     if detail_strength <= 0.01:
         return norm
 
-    # Subtle micro-bump from luminance gradients inside the inner face region
+    # Subtle micro-bump from luminance gradients (verified 2K14 sign: G=-dx, A=+dy)
     gray = new_diffuse_rgb.convert("L").filter(ImageFilter.GaussianBlur(radius=1.0))
-    # Horizontal (dx -> Alpha) and Vertical (dy -> Green) finite differences
     gpx = gray.load()
     r, g, b, a = norm.split()
     g_out = g.load()
@@ -572,13 +612,12 @@ def _enhance_green_normal_map(
         for x in range(155, 357):
             dx = (gpx[x + 1, y] - gpx[x - 1, y]) * scale
             dy = (gpx[x, y + 1] - gpx[x, y - 1]) * scale
-            # Soft radial weight inside central face
             rx = (x - 256.0) / 102.0
             ry = (y - 245.0) / 100.0
             w = max(0.0, 1.0 - (rx * rx + ry * ry))
             if w > 0.0:
-                a_out[x, y] = max(0, min(255, int(round(a_out[x, y] + dx * w))))
-                g_out[x, y] = max(0, min(255, int(round(g_out[x, y] + dy * w))))
+                g_out[x, y] = max(0, min(255, int(round(g_out[x, y] - dx * w))))
+                a_out[x, y] = max(0, min(255, int(round(a_out[x, y] + dy * w))))
     return Image.merge("RGBA", (r, g, b, a))
 
 
@@ -1244,12 +1283,14 @@ def generate_cyberface_textures(
     face_diffuse = preview_rgb.convert("RGBA")
     face_diffuse.putalpha(spec_alpha)
 
-    # 8. Build matched green normal map
+    # 8. Build matched green normal map (fresh from custom face by default)
+    fresh_normal = bool(params.get("fresh_normal_map", True))
     face_normal = _enhance_green_normal_map(
         base_normal,
         preview_rgb,
         bald_mode=bald_mode,
         detail_strength=normal_detail,
+        fresh_normal=fresh_normal,
     )
 
     # 9. Color-match body/arms texture to the EXACT neck seam RGB, scrub tattoos & apply user body tone tuning

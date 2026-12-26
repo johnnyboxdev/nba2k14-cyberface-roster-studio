@@ -1781,6 +1781,7 @@ function getFaceParams() {
     auto_stretch_uv: $("autoStretchUvCheck") ? $("autoStretchUvCheck").checked : true,
     seamless_fix: $("seamlessFixCheck") ? $("seamlessFixCheck").checked : true,
     full_uv_mode: $("fullUvModeCheck").checked,
+    fresh_normal_map: $("freshNormalMapCheck") ? $("freshNormalMapCheck").checked : true,
     bald_mode: hairStyle === "bald",
     hair_style: hairStyle,
     hair_color: state.hairColor || "#1f1c1a",
@@ -2244,6 +2245,7 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("sideDropInner")) $("sideDropInner").style.display = "";
   if ($("sideControlsBox")) $("sideControlsBox").style.display = "none";
   if ($("fullUvModeCheck")) $("fullUvModeCheck").checked = false;
+  if ($("freshNormalMapCheck")) $("freshNormalMapCheck").checked = true;
   if ($("autoStretchUvCheck")) $("autoStretchUvCheck").checked = true;
   if ($("seamlessFixCheck")) $("seamlessFixCheck").checked = true;
   syncFaceToggleStates();
@@ -2434,7 +2436,7 @@ function setupEventListeners() {
     if (state.frontPhotoDataUrl) generatePreview();
   });
 
-  for (const id of ["autoStretchUvCheck", "seamlessFixCheck", "fullUvModeCheck", "baldModeCheck"]) {
+  for (const id of ["autoStretchUvCheck", "seamlessFixCheck", "fullUvModeCheck", "freshNormalMapCheck", "baldModeCheck"]) {
     const el = $(id);
     if (!el) continue;
     el.addEventListener("change", () => {
