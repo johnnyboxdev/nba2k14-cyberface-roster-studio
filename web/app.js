@@ -1804,11 +1804,19 @@ function drawAlignCanvas() {
   if (state.frontImgObj) {
     const p = getFaceParams();
     const img = state.frontImgObj;
-    const baseFit = 360.0 / Math.max(1, Math.min(img.width, img.height));
-    const dw = img.width * baseFit * p.front_scale_x;
-    const dh = img.height * baseFit * p.front_scale_y;
+    let dw, dh, centerY;
+    if (p.full_uv_mode) {
+      dw = 512.0 * p.front_scale_x;
+      dh = 512.0 * p.front_scale_y;
+      centerY = 256;
+    } else {
+      const baseFit = 360.0 / Math.max(1, Math.min(img.width, img.height));
+      dw = img.width * baseFit * p.front_scale_x;
+      dh = img.height * baseFit * p.front_scale_y;
+      centerY = 232;
+    }
     ctx.save();
-    ctx.translate(256 + p.front_offset_x, 232 + p.front_offset_y);
+    ctx.translate(256 + p.front_offset_x, centerY + p.front_offset_y);
     ctx.rotate((p.front_rotation * Math.PI) / 180);
     ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
@@ -2435,6 +2443,7 @@ function setupEventListeners() {
         syncHairPaintControls();
       }
       syncFaceToggleStates();
+      drawAlignCanvas();
       if (state.frontPhotoDataUrl) generatePreview();
     });
   }

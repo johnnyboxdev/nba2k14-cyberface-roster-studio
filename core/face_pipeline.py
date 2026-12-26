@@ -59,19 +59,28 @@ def _transform_photo_onto_uv(
     offset_y: float = 0.0,
     rotation_deg: float = 0.0,
     flip_h: bool = False,
+    full_uv_fit: bool = False,
 ) -> Image.Image:
     """
     Place a user photo onto a 512x512 RGBA canvas with interactive scale/offset/rotation.
-    At scale=1.0, offset=(0,0), the photo is fit so its shorter side = 360 px centered at (256, 232).
+    When full_uv_fit=True, maps exact 1:1 to [0..512, 0..512] centered at (256, 256) so
+    Blender-aligned cyberface UV textures preserve their exact UV coordinates.
+    Otherwise fits the shorter side = 360 px centered at (256, 232) for portrait photos.
     """
     src = ImageOps.exif_transpose(photo).convert("RGBA")
     if flip_h:
         src = ImageOps.mirror(src)
 
     w, h = src.size
-    base_fit = 360.0 / max(1, min(w, h))
-    new_w = max(8, int(round(w * base_fit * scale_x)))
-    new_h = max(8, int(round(h * base_fit * scale_y)))
+    if full_uv_fit:
+        new_w = max(8, int(round(UV_SIZE * scale_x)))
+        new_h = max(8, int(round(UV_SIZE * scale_y)))
+        center_y = 256
+    else:
+        base_fit = 360.0 / max(1, min(w, h))
+        new_w = max(8, int(round(w * base_fit * scale_x)))
+        new_h = max(8, int(round(h * base_fit * scale_y)))
+        center_y = 232
     resized = src.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
     if abs(rotation_deg) > 0.05:
@@ -79,7 +88,7 @@ def _transform_photo_onto_uv(
 
     canvas = Image.new("RGBA", (UV_SIZE, UV_SIZE), (0, 0, 0, 0))
     cx = int(round(256 + offset_x - resized.width / 2))
-    cy = int(round(232 + offset_y - resized.height / 2))
+    cy = int(round(center_y + offset_y - resized.height / 2))
     canvas.paste(resized, (cx, cy), resized)
     return canvas
 
@@ -1126,6 +1135,7 @@ def generate_cyberface_textures(
         offset_x=f_off_x,
         offset_y=f_off_y,
         rotation_deg=f_rot,
+        full_uv_fit=full_uv_mode,
     )
     front_uv = _apply_tone_adjustments(front_uv, warmth=warmth, brightness=brightness, contrast=contrast)
     skin_rgb = _estimate_skin_rgb(front_uv)
@@ -1142,25 +1152,21 @@ def generate_cyberface_textures(
         )
 
     if full_uv_mode:
-        # Preserve 100% of the uploaded unwrapped UV texture (face, ears, dome, jaw & neck),
-        # while smoothly replacing only transparent or solid white/black outer cutout corners with matched skin.
+        # Preserve 100% of the uploaded unwrapped UV texture (face, ears, hair, dome, jaw & neck),
+        # filling only truly transparent pixels with skin-matched fallback.
         alpha_ch = front_uv.split()[3].copy()
-        fpx = front_uv.load()
         apx = alpha_ch.load()
+        has_transparency = False
         for y in range(UV_SIZE):
             for x in range(UV_SIZE):
                 if apx[x, y] < 16:
                     apx[x, y] = 0
-                    continue
-                # Never touch inner face (eyes, brows, nostrils, mouth)
-                if 135 <= x <= 377 and 105 <= y <= 355:
-                    continue
-                r, g, b, _ = fpx[x, y]
-                if (r > 240 and g > 240 and b > 240) or (r < 18 and g < 18 and b < 18):
-                    apx[x, y] = 0
-        # Soft feather only where alpha transitions from cutout to skin
-        full_mask = alpha_ch.filter(ImageFilter.GaussianBlur(radius=2.5))
-        composed = Image.composite(front_uv, composed, full_mask)
+                    has_transparency = True
+        if has_transparency:
+            full_mask = alpha_ch.filter(ImageFilter.GaussianBlur(radius=2.0))
+            composed = Image.composite(front_uv, composed, full_mask)
+        else:
+            composed = front_uv.copy()
     else:
         # 3. Auto-Stretch Single Front Photo cylindrically across cheeks/temples/sides (if enabled)
         front_layer = _cylindrical_stretch_front_uv(front_uv, skin_rgb, stretch_strength=0.85) if auto_stretch_uv else front_uv
