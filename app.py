@@ -35,6 +35,12 @@ from core.face_pipeline import (
 )
 from core.iff_engine import CyberfaceIff
 from core.jukebox_engine import JukeboxManager
+from core.mesh_engine import (
+    export_blender_zip,
+    inject_meshes_into_iff,
+    inspect_obj_against_iff,
+    summarize_iff_models,
+)
 from core.ros_engine import (
     ARCHETYPE_PRESETS,
     GEAR_OPTIONS,
@@ -411,10 +417,58 @@ class StudioHandler(BaseHTTPRequestHandler):
                 bdy = cf.extract_role_image("body_arms")
                 self._send_json({
                     "summary": cf.summary(),
+                    "models": summarize_iff_models(cf),
                     "face_diffuse_rgb": _img_to_data_url(diff.convert("RGB")) if diff else None,
                     "face_normal": _img_to_data_url(norm.convert("RGB")) if norm else None,
                     "body_arms": _img_to_data_url(bdy.convert("RGB")) if bdy else None,
                 })
+                return
+
+            if parsed.path == "/api/export-3d-pack":
+                iff_path = Path(body.get("base_iff_path", ""))
+                if not iff_path.exists():
+                    self._send_json({"error": f"Base IFF not found: {iff_path}"}, status=404)
+                    return
+                cf = CyberfaceIff.from_file(iff_path)
+                base_label = str(body.get("base_label", iff_path.stem) or iff_path.stem)
+                custom_face_img = None
+                if body.get("use_custom_face_texture") and body.get("front_photo"):
+                    front_img = _data_url_to_img(body["front_photo"])
+                    side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+                    gen = generate_cyberface_textures(
+                        front_photo=front_img,
+                        side_photo=side_img,
+                        base_diffuse=cf.extract_role_image("face_diffuse"),
+                        base_normal=cf.extract_role_image("face_normal"),
+                        base_body=cf.extract_role_image("body_arms"),
+                        base_ao=cf.extract_role_image("face_ao"),
+                        params=body.get("face_params", {}),
+                    )
+                    custom_face_img = gen.get("face_diffuse")
+                zip_bytes, meta = export_blender_zip(cf, base_label, custom_face_img=custom_face_img)
+                dl_name = f"{meta['slug']}_blender_3d.zip"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+                return
+
+            if parsed.path == "/api/inspect-3d-obj":
+                iff_path = Path(body.get("base_iff_path", ""))
+                obj_text = str(body.get("obj_text", "") or "")
+                expected_role = body.get("expected_role") or None
+                if not iff_path.exists():
+                    self._send_json({"error": f"Base IFF not found: {iff_path}"}, status=404)
+                    return
+                if not obj_text.strip():
+                    self._send_json({"error": "Empty .OBJ file uploaded."}, status=400)
+                    return
+                cf = CyberfaceIff.from_file(iff_path)
+                res = inspect_obj_against_iff(cf, obj_text, expected_role=expected_role)
+                self._send_json(res)
                 return
 
             if parsed.path == "/api/preview-face":
@@ -525,52 +579,93 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "CF ID must be between 1 and 9999."}, status=400)
                     return
 
-                # 1. Generate custom cyberface textures and pack into pngXXXX.iff (optional when updating an existing player without a new photo)
+                # 1. Generate custom cyberface textures and/or inject custom 3D .OBJ head meshes into a NEW pngXXXX.iff
                 out_iff_path = game_dir / f"png{cf_id:04d}.iff"
-                gen: dict[str, Any] = {"recommended_skin_tone": 4}
-                if front_b64:
-                    if not base_iff_path.exists():
-                        self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
-                        return
-                    cf = CyberfaceIff.from_file(base_iff_path)
-                    front_img = _data_url_to_img(front_b64)
-                    side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
-                    base_body_img = cf.extract_role_image("body_arms")
-                    donor_path = body.get("body_donor_iff_path", "")
-                    if donor_path and Path(donor_path).exists():
-                        donor_cf = CyberfaceIff.from_file(donor_path)
-                        donor_body = donor_cf.extract_role_image("body_arms")
-                        if donor_body is not None:
-                            base_body_img = donor_body
-                    gen = generate_cyberface_textures(
-                        front_photo=front_img,
-                        side_photo=side_img,
-                        base_diffuse=cf.extract_role_image("face_diffuse"),
-                        base_normal=cf.extract_role_image("face_normal"),
-                        base_body=base_body_img,
-                        base_ao=cf.extract_role_image("face_ao"),
-                        params=body.get("face_params", {}),
-                    )
-                    cf.replace_role_image("face_diffuse", gen["face_diffuse"])
-                    cf.replace_role_image("face_normal", gen["face_normal"])
-                    if gen["body_arms"] is not None:
-                        cf.replace_role_image("body_arms", gen["body_arms"])
-                    cf.save(out_iff_path)
+                mesh_3d_cfg = body.get("mesh_3d") if isinstance(body.get("mesh_3d"), dict) else {}
+                hihead_obj = (mesh_3d_cfg.get("hihead_obj") or "").strip() or None
+                lowhead_obj = (mesh_3d_cfg.get("lowhead_obj") or "").strip() or None
+                has_mesh_3d = bool(hihead_obj or lowhead_obj)
+                auto_sync_lowhead = bool(mesh_3d_cfg.get("auto_sync_lowhead", True))
+                recompute_normals = bool(mesh_3d_cfg.get("recompute_normals", True))
 
-                # 2. Update .ROS roster file (with automatic backup + CRC32 recalculation)
-                rf = RosterFile.from_file(ros_path)
                 player_cfg = body.get("player", {})
-                height_ft = int(player_cfg.get("height_ft", 6))
-                height_in = int(player_cfg.get("height_in", 2))
-                height_cm = (height_ft * 12 + height_in) * 2.54
 
                 def _opt_pid(val: Any) -> int | None:
                     return int(val) if val not in (None, "", -1, "-1") else None
 
                 target_pid = _opt_pid(player_cfg.get("target_pid"))
-                if not front_b64 and target_pid is None:
-                    self._send_json({"error": "Please upload a Front Face photo before importing a new player."}, status=400)
+                if not front_b64 and not has_mesh_3d and target_pid is None:
+                    self._send_json(
+                        {"error": "Please upload a Front Face photo or a sculpted 3D .OBJ head model before importing a new player."},
+                        status=400,
+                    )
                     return
+
+                gen: dict[str, Any] = {"recommended_skin_tone": 4}
+                mesh_3d_res: dict[str, Any] | None = None
+                wrote_iff = False
+                if front_b64 or has_mesh_3d:
+                    if not base_iff_path.exists():
+                        self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
+                        return
+                    try:
+                        same_file = out_iff_path.resolve() == base_iff_path.resolve()
+                    except Exception:
+                        same_file = str(out_iff_path).lower() == str(base_iff_path).lower()
+                    if same_file:
+                        self._send_json(
+                            {
+                                "error": (
+                                    f"Safety guard: Output CF #{cf_id:04d} ({out_iff_path.name}) is the same file as your Base Headshape! "
+                                    "Pick a custom CF ID (like 9001+) so the original NBA player's cyberface is never overwritten."
+                                )
+                            },
+                            status=400,
+                        )
+                        return
+
+                    cf = CyberfaceIff.from_file(base_iff_path)
+                    if front_b64:
+                        front_img = _data_url_to_img(front_b64)
+                        side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
+                        base_body_img = cf.extract_role_image("body_arms")
+                        donor_path = body.get("body_donor_iff_path", "")
+                        if donor_path and Path(donor_path).exists():
+                            donor_cf = CyberfaceIff.from_file(donor_path)
+                            donor_body = donor_cf.extract_role_image("body_arms")
+                            if donor_body is not None:
+                                base_body_img = donor_body
+                        gen = generate_cyberface_textures(
+                            front_photo=front_img,
+                            side_photo=side_img,
+                            base_diffuse=cf.extract_role_image("face_diffuse"),
+                            base_normal=cf.extract_role_image("face_normal"),
+                            base_body=base_body_img,
+                            base_ao=cf.extract_role_image("face_ao"),
+                            params=body.get("face_params", {}),
+                        )
+                        cf.replace_role_image("face_diffuse", gen["face_diffuse"])
+                        cf.replace_role_image("face_normal", gen["face_normal"])
+                        if gen["body_arms"] is not None:
+                            cf.replace_role_image("body_arms", gen["body_arms"])
+
+                    if has_mesh_3d:
+                        mesh_3d_res = inject_meshes_into_iff(
+                            cf,
+                            hihead_obj=hihead_obj,
+                            lowhead_obj=lowhead_obj,
+                            auto_sync_lowhead=auto_sync_lowhead,
+                            recompute_normals=recompute_normals,
+                        )
+
+                    cf.save(out_iff_path)
+                    wrote_iff = True
+
+                # 2. Update .ROS roster file (with automatic backup + CRC32 recalculation)
+                rf = RosterFile.from_file(ros_path)
+                height_ft = int(player_cfg.get("height_ft", 6))
+                height_in = int(player_cfg.get("height_in", 2))
+                height_cm = (height_ft * 12 + height_in) * 2.54
 
                 dunk_pkgs_raw = player_cfg.get("dunk_packages")
                 dunk_pkgs = [int(x) for x in dunk_pkgs_raw] if isinstance(dunk_pkgs_raw, list) and len(dunk_pkgs_raw) > 0 else None
@@ -624,8 +719,9 @@ class StudioHandler(BaseHTTPRequestHandler):
 
                 self._send_json({
                     "ok": True,
-                    "iff_path": str(out_iff_path) if front_b64 else None,
-                    "iff_size": out_iff_path.stat().st_size if (front_b64 and out_iff_path.exists()) else 0,
+                    "iff_path": str(out_iff_path) if wrote_iff else None,
+                    "iff_size": out_iff_path.stat().st_size if (wrote_iff and out_iff_path.exists()) else 0,
+                    "mesh_3d": mesh_3d_res,
                     "player": upsert_res,
                     "roster": save_res,
                     "next_steps": [

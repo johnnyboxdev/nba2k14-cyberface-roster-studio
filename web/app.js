@@ -44,6 +44,16 @@ const state = {
   // Hairstyle Studio state
   hairColor: "#1f1c1a",
   hairCategory: "all",
+  // Optional 3D Blender (.OBJ) Head Sculpting state
+  mesh3d: {
+    baseModels: [],
+    hiheadObj: null,
+    hiheadName: "",
+    hiheadInfo: null,
+    lowheadObj: null,
+    lowheadName: "",
+    lowheadInfo: null,
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -943,6 +953,8 @@ async function loadBaseGhost(iffPath) {
       body: JSON.stringify({ base_iff_path: iffPath }),
     });
     const data = await res.json();
+    state.mesh3d.baseModels = Array.isArray(data.models) ? data.models : [];
+    updateMesh3dUI();
     if (data.face_diffuse_rgb) {
       const img = new Image();
       img.onload = () => {
@@ -952,6 +964,201 @@ async function loadBaseGhost(iffPath) {
       img.src = data.face_diffuse_rgb;
     }
   } catch (_) {}
+}
+
+function updateMesh3dUI() {
+  const m = state.mesh3d;
+  const infoEl = $("mesh3dBaseInfo");
+  if (infoEl) {
+    if (m.baseModels && m.baseModels.length) {
+      const summary = m.baseModels
+        .map((md) => `<strong>${md.role === "hihead" ? "Hi-Res Head" : "In-Game LOD"}</strong>: ${md.verts.toLocaleString()} verts (${md.triangles.toLocaleString()} tris)`)
+        .join(" &nbsp;·&nbsp; ");
+      infoEl.innerHTML = `Selected Base 3D Meshes: ${summary}`;
+    } else {
+      infoEl.textContent = "Select a Base Headshape above to inspect its 3D Hi-Res & In-Game LOD meshes.";
+    }
+  }
+
+  const hiSt = $("hiheadObjStatus");
+  const hiClr = $("clearHiheadObjBtn");
+  if (hiSt) {
+    if (m.hiheadObj && m.hiheadInfo) {
+      hiSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.hiheadName)} (${m.hiheadInfo.verts.toLocaleString()} verts, max sculpt ${m.hiheadInfo.max_displacement} cm)</span>`;
+      if (hiClr) hiClr.style.display = "inline-block";
+    } else {
+      hiSt.textContent = "Optional — close-up, menus & cutscenes";
+      if (hiClr) hiClr.style.display = "none";
+    }
+  }
+
+  const loSt = $("lowheadObjStatus");
+  const loClr = $("clearLowheadObjBtn");
+  if (loSt) {
+    if (m.lowheadObj && m.lowheadInfo) {
+      loSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.lowheadName)} (${m.lowheadInfo.verts.toLocaleString()} verts, max sculpt ${m.lowheadInfo.max_displacement} cm)</span>`;
+      if (loClr) loClr.style.display = "inline-block";
+    } else if (m.hiheadObj && $("autoSyncLowheadCheck")?.checked) {
+      loSt.innerHTML = `<span style="color:#7dd3fc;">✨ Will auto-sync from sculpted Hi-Res Head on import</span>`;
+      if (loClr) loClr.style.display = "none";
+    } else {
+      loSt.textContent = "Optional — auto-synced from Hi-Res if empty";
+      if (loClr) loClr.style.display = "none";
+    }
+  }
+
+  const pill = $("mesh3dStatusPill");
+  if (pill) {
+    if (m.hiheadObj && m.lowheadObj) {
+      pill.className = "pill pill-ok";
+      pill.textContent = "✅ Hi-Res + Low-LOD .OBJ loaded";
+    } else if (m.hiheadObj) {
+      pill.className = "pill pill-ok";
+      pill.textContent = $("autoSyncLowheadCheck")?.checked ? "✅ Hi-Res + Auto Low-LOD ready" : "✅ Hi-Res .OBJ loaded";
+    } else if (m.lowheadObj) {
+      pill.className = "pill pill-ok";
+      pill.textContent = "✅ In-Game LOD .OBJ loaded";
+    } else {
+      pill.className = "pill";
+      pill.textContent = "No 3D .OBJ loaded";
+    }
+  }
+}
+
+function clearObjSlot(role) {
+  if (role === "hihead") {
+    state.mesh3d.hiheadObj = null;
+    state.mesh3d.hiheadName = "";
+    state.mesh3d.hiheadInfo = null;
+    if ($("hiheadObjInput")) $("hiheadObjInput").value = "";
+  } else {
+    state.mesh3d.lowheadObj = null;
+    state.mesh3d.lowheadName = "";
+    state.mesh3d.lowheadInfo = null;
+    if ($("lowheadObjInput")) $("lowheadObjInput").value = "";
+  }
+  updateMesh3dUI();
+  refreshImportSummary();
+}
+
+async function export3dPackForBlender() {
+  const basePath = $("baseIffSelect")?.value;
+  if (!basePath) {
+    showToast("Select a Base Headshape first (scan your game folder if empty)!");
+    return;
+  }
+  const opt = $("baseIffSelect").selectedOptions[0];
+  const baseLabel = (opt ? opt.textContent : "nba2k14_head").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 48);
+  const useCustomTex = Boolean($("export3dUseCustomTexCheck")?.checked && state.frontPhotoDataUrl);
+  const btn = $("export3dZipBtn");
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Packing Blender 3D .ZIP...";
+  try {
+    const res = await fetch("/api/export-3d-pack", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_iff_path: basePath,
+        base_label: baseLabel,
+        use_custom_face_texture: useCustomTex,
+        front_photo: useCustomTex ? state.frontPhotoDataUrl : null,
+        side_photo: useCustomTex ? state.sidePhotoDataUrl : null,
+        face_params: useCustomTex ? getFaceParams() : {},
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Export failed (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${baseLabel}_blender_3d.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast("Downloaded Blender 3D Pack (.ZIP with hihead.obj, lowhead.obj, .mtl & face_diffuse.png)!");
+  } catch (err) {
+    showToast("3D Export failed: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
+  }
+}
+
+async function handleObjFileUpload(expectedRole, file) {
+  if (!file) return;
+  const basePath = $("baseIffSelect")?.value;
+  if (!basePath) {
+    showToast("Select the matching Base Headshape first before uploading a 3D .OBJ!");
+    return;
+  }
+  try {
+    const objText = await file.text();
+    const res = await fetch("/api/inspect-3d-obj", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_iff_path: basePath,
+        obj_text: objText,
+        expected_role: expectedRole,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      // If user accidentally dropped lowhead into hihead (or vice versa), auto-route it!
+      if (data.detected_role && data.detected_role !== expectedRole) {
+        const res2 = await fetch("/api/inspect-3d-obj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base_iff_path: basePath,
+            obj_text: objText,
+            expected_role: data.detected_role,
+          }),
+        });
+        const data2 = await res2.json();
+        if (data2.ok) {
+          const targetRole = data2.role;
+          if (targetRole === "hihead") {
+            state.mesh3d.hiheadObj = objText;
+            state.mesh3d.hiheadName = file.name;
+            state.mesh3d.hiheadInfo = data2;
+          } else {
+            state.mesh3d.lowheadObj = objText;
+            state.mesh3d.lowheadName = file.name;
+            state.mesh3d.lowheadInfo = data2;
+          }
+          if ($(`${expectedRole}ObjInput`)) $(`${expectedRole}ObjInput`).value = "";
+          updateMesh3dUI();
+          refreshImportSummary();
+          showToast(`Auto-matched ${file.name} into ${targetRole === "hihead" ? "Hi-Res Head" : "In-Game LOD Head"} (${data2.verts.toLocaleString()} verts)!`);
+          return;
+        }
+      }
+      if ($(`${expectedRole}ObjInput`)) $(`${expectedRole}ObjInput`).value = "";
+      showToast(data.error || "Invalid .OBJ mesh");
+      return;
+    }
+
+    if (expectedRole === "hihead") {
+      state.mesh3d.hiheadObj = objText;
+      state.mesh3d.hiheadName = file.name;
+      state.mesh3d.hiheadInfo = data;
+    } else {
+      state.mesh3d.lowheadObj = objText;
+      state.mesh3d.lowheadName = file.name;
+      state.mesh3d.lowheadInfo = data;
+    }
+    updateMesh3dUI();
+    refreshImportSummary();
+    showToast(`Loaded ${file.name} (${data.verts.toLocaleString()} verts, max sculpt ${data.max_displacement} cm)!`);
+  } catch (err) {
+    showToast("Failed to read .OBJ: " + err.message);
+  }
 }
 
 function getAssignMode() {
@@ -1871,6 +2078,14 @@ function refreshImportSummary() {
   const handText = $("handSelect")?.value === "0" ? "Left-Handed" : "Right-Handed";
   const audioOpt = $("audioIdSelect")?.selectedOptions?.[0];
   const audioLabel = audioOpt ? audioOpt.textContent : "Silent (Jersey # Only)";
+  const has3d = Boolean(state.mesh3d.hiheadObj || state.mesh3d.lowheadObj);
+  const mesh3dText = state.mesh3d.hiheadObj && state.mesh3d.lowheadObj
+    ? `Custom Hi-Res + Low-LOD .OBJ (${state.mesh3d.hiheadName})`
+    : state.mesh3d.hiheadObj
+      ? `Custom Hi-Res .OBJ (${state.mesh3d.hiheadName})${$("autoSyncLowheadCheck")?.checked ? " + Auto Low-LOD" : ""}`
+      : state.mesh3d.lowheadObj
+        ? `Custom In-Game LOD .OBJ (${state.mesh3d.lowheadName})`
+        : "Using Base 3D Headshape";
   const rows = [
     ["Player", `${name} (#${$("jerseyInput").value}, ${pos1}, ${hFt}'${hIn}", ${w} lbs, ${handText})`],
     ["Announcer Voice", audioLabel],
@@ -1878,7 +2093,8 @@ function refreshImportSummary() {
     [`Badges (${sigNames.length}/5)`, sigSummary],
     ["Gear & Accessories", getGearSummary()],
     ["Signature Animations", animSummary],
-    ["Photos Loaded", state.frontPhotoDataUrl ? `Front: ✓ Ready | Side: ${state.sidePhotoDataUrl ? "✓ Ready" : "Optional"}` : (updatingExisting ? "Keeping existing cyberface (photo optional on update)" : "✗ Upload Front Photo in Step 1")],
+    ["Photos Loaded", state.frontPhotoDataUrl ? `Front: ✓ Ready | Side: ${state.sidePhotoDataUrl ? "✓ Ready" : "Optional"}` : (has3d ? "Optional (keeping Base Player's skin with custom 3D head)" : (updatingExisting ? "Keeping existing cyberface (photo optional on update)" : "✗ Upload Front Photo or 3D .OBJ in Step 1"))],
+    ["3D Head Model", mesh3dText],
     ["Base 3D Headshape", baseName],
     ["Cyberface File", `png${String(cfId).padStart(4, "0")}.iff`],
     ["Team Destination", teamText],
@@ -1889,8 +2105,9 @@ function refreshImportSummary() {
 
 async function runImport() {
   const updatingExisting = Boolean($("targetPidSelect").value);
-  if (!state.frontPhotoDataUrl && !updatingExisting) {
-    showToast("Please upload a Front Face photo in Step 1 first (or select an existing custom player to update)!");
+  const has3d = Boolean(state.mesh3d.hiheadObj || state.mesh3d.lowheadObj);
+  if (!state.frontPhotoDataUrl && !has3d && !updatingExisting) {
+    showToast("Please upload a Front Face photo or a sculpted 3D .OBJ head in Step 1 first (or select an existing player to update)!");
     switchTab("face");
     return;
   }
@@ -1911,6 +2128,14 @@ async function runImport() {
       front_photo: state.frontPhotoDataUrl,
       side_photo: state.sidePhotoDataUrl,
       face_params: getFaceParams(),
+      mesh_3d: has3d
+        ? {
+            hihead_obj: state.mesh3d.hiheadObj,
+            lowhead_obj: state.mesh3d.lowheadObj,
+            auto_sync_lowhead: Boolean($("autoSyncLowheadCheck")?.checked ?? true),
+            recompute_normals: Boolean($("recomputeNormalsCheck")?.checked ?? true),
+          }
+        : null,
       player: {
         first_name: $("firstNameInput").value.trim() || "My",
         last_name: $("lastNameInput").value.trim() || "Player",
@@ -1962,10 +2187,14 @@ async function runImport() {
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error || "Import failed");
 
+    const meshLines = (data.mesh_3d?.applied || [])
+      .map((m) => `${m.role === "hihead" ? "Hi-Res Head" : "In-Game LOD Head"} (${m.verts_updated.toLocaleString()} verts${m.auto_synced_from_hihead ? ", auto-synced" : ""})`)
+      .join(" + ");
     resBox.className = "result-box result-ok";
     resBox.innerHTML = `
       <strong>✅ Imported into NBA 2K14 Successfully!</strong><br/>
       ${data.iff_path ? `• Cyberface created: <code>${data.iff_path}</code><br/>` : "• Cyberface preserved (updated ratings, tendencies, badges &amp; animations only)<br/>"}
+      ${meshLines ? `• Custom 3D Mesh injected: <strong>${meshLines}</strong> (base player's .iff untouched!)<br/>` : ""}
       • Roster updated: <code>${data.roster.saved_path}</code> (CRC32: <code>${data.roster.crc32}</code>)<br/>
       • Safety backup: <code>${data.roster.backup_path || "N/A"}</code><br/>
       • Player: <strong>${data.player.name}</strong> (PID ${data.player.pid}, CF #${data.player.cf_id}) → <strong>${data.player.team.label}</strong><br/><br/>
@@ -2039,6 +2268,8 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("generatedBodyImg")) { $("generatedBodyImg").src = ""; $("generatedBodyImg").style.display = "none"; }
   if ($("bodyEmpty")) $("bodyEmpty").style.display = "";
   if ($("skinToneBadge")) $("skinToneBadge").textContent = "Auto Skin Tone: —";
+  clearObjSlot("hihead");
+  clearObjSlot("lowhead");
   drawAlignCanvas();
 
   // 2. Reset Tab 2 bio, DNA search, ratings, tendencies, badges & animations
@@ -2473,6 +2704,27 @@ function setupEventListeners() {
   }
   if ($("resetCustomRookiesBtn")) {
     $("resetCustomRookiesBtn").addEventListener("click", resetAllCustomPlayersToRookies);
+  }
+  if ($("export3dZipBtn")) {
+    $("export3dZipBtn").addEventListener("click", export3dPackForBlender);
+  }
+  if ($("hiheadObjInput")) {
+    $("hiheadObjInput").addEventListener("change", (e) => handleObjFileUpload("hihead", e.target.files?.[0]));
+  }
+  if ($("lowheadObjInput")) {
+    $("lowheadObjInput").addEventListener("change", (e) => handleObjFileUpload("lowhead", e.target.files?.[0]));
+  }
+  if ($("clearHiheadObjBtn")) {
+    $("clearHiheadObjBtn").addEventListener("click", () => clearObjSlot("hihead"));
+  }
+  if ($("clearLowheadObjBtn")) {
+    $("clearLowheadObjBtn").addEventListener("click", () => clearObjSlot("lowhead"));
+  }
+  if ($("autoSyncLowheadCheck")) {
+    $("autoSyncLowheadCheck").addEventListener("change", () => {
+      updateMesh3dUI();
+      refreshImportSummary();
+    });
   }
   for (const id of ["customTeamCity", "customTeamName", "customTeamAbbr", "firstNameInput", "lastNameInput", "jerseyInput", "pos1Select", "heightFtInput", "heightInInput", "weightInput"]) {
     $(id).addEventListener("input", refreshImportSummary);

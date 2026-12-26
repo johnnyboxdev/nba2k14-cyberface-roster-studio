@@ -108,6 +108,63 @@
             <small class="hint" id="baseIffNote">None of the base player's face stays—we only borrow their 3D skull/jawline shape.</small>
           </div>
 
+          <details id="blender3dSection" style="margin-bottom:14px; border:1px solid var(--border); border-radius:12px; background:rgba(56,189,248,0.05); padding:10px 12px;">
+            <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none; font-weight:600; font-size:13.5px;">
+              <span>🧊 Optional: 3D Head Sculpting for Blender (.OBJ)</span>
+              <span id="mesh3dStatusPill" class="pill" style="font-size:11px; padding:2px 8px;">No 3D .OBJ loaded</span>
+            </summary>
+            <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+              <div id="mesh3dBaseInfo" class="hint" style="margin-bottom:8px;">
+                Select a Base Headshape above to inspect its 3D Hi-Res &amp; In-Game LOD meshes.
+              </div>
+
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+                <button type="button" id="export3dZipBtn" class="btn btn-secondary">📦 Export Base 3D Head for Blender (.ZIP)</button>
+                <label class="checkbox-label" style="margin:0;">
+                  <input type="checkbox" id="export3dUseCustomTexCheck" checked />
+                  <span style="font-size:12px;">Include my uploaded face texture in Blender export</span>
+                </label>
+              </div>
+              <small class="hint" style="display:block; margin-bottom:10px;">
+                Exports <strong>both</strong> <code>*_hihead.obj</code> (Close-Up) &amp; <code>*_lowhead.obj</code> (In-Game LOD) + <code>.mtl</code> + <code>face_diffuse.png</code>. Open directly in Blender 3.x/4.x (no plugins needed), sculpt with Grab/Smooth/Inflate (keep Dyntopo/Remesh OFF so vertex count stays identical), then upload below.
+              </small>
+
+              <div class="form-row-2" style="gap:10px; margin-bottom:8px;">
+                <div style="padding:9px 10px; border:1px dashed var(--border); border-radius:10px; background:rgba(15,23,42,0.35);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                    <strong style="font-size:12.5px;">Hi-Res Head (.OBJ)</strong>
+                    <button type="button" id="clearHiheadObjBtn" class="btn-chip" style="display:none; padding:2px 7px; font-size:11px;">✕ Clear</button>
+                  </div>
+                  <input type="file" id="hiheadObjInput" accept=".obj" style="font-size:12px; width:100%;" />
+                  <div id="hiheadObjStatus" class="hint" style="margin-top:5px;">Optional — close-up, menus &amp; cutscenes</div>
+                </div>
+
+                <div style="padding:9px 10px; border:1px dashed var(--border); border-radius:10px; background:rgba(15,23,42,0.35);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                    <strong style="font-size:12.5px;">In-Game LOD Head (.OBJ)</strong>
+                    <button type="button" id="clearLowheadObjBtn" class="btn-chip" style="display:none; padding:2px 7px; font-size:11px;">✕ Clear</button>
+                  </div>
+                  <input type="file" id="lowheadObjInput" accept=".obj" style="font-size:12px; width:100%;" />
+                  <div id="lowheadObjStatus" class="hint" style="margin-top:5px;">Optional — auto-synced from Hi-Res if empty</div>
+                </div>
+              </div>
+
+              <div class="toggle-row" style="margin:6px 0 4px;">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="autoSyncLowheadCheck" checked />
+                  <span><strong>Auto-Sync In-Game Low-LOD Head</strong> (automatically transfers your Hi-Res sculpt to the distant gameplay head if you didn't upload a separate Low-LOD .OBJ)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="recomputeNormalsCheck" checked />
+                  <span><strong>Auto-Recompute Smooth 3D Normals</strong> (keeps in-game lighting crisp on sculpted nose, jaw &amp; cheekbones)</span>
+                </label>
+              </div>
+              <small class="hint" style="display:block; color:#7dd3fc;">
+                🛡️ Always creates a brand-new <code>pngXXXX.iff</code> (e.g. <code>png9001.iff</code>) — your Base Player (e.g. Kobe) is never overwritten! You can also import a sculpted <code>.OBJ</code> with or without uploading new face photos.
+              </small>
+            </div>
+          </details>
+
           <div class="upload-pair">
             <label class="upload-box" id="frontDrop">
               <input type="file" id="frontPhotoInput" accept="image/*" hidden />

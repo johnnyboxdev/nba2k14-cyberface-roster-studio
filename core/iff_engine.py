@@ -103,6 +103,10 @@ class CyberfaceIff:
             pos += 8
             self.stream_entries.append((val, dst, val >> 10))
 
+        # Mutable Section 0 buffer (for 3D hi-res head morphable vertex edits)
+        self.sec0 = bytearray(self.sections_raw[0])
+        self.sec0_dirty = False
+
         # Un-swizzle Section 1 into contiguous VRAM buffer
         sec1 = self.sections_raw[1]
         max_end = max((dst + sz for _, dst, sz in self.stream_entries), default=len(sec1))
@@ -113,8 +117,8 @@ class CyberfaceIff:
             src += sz
 
         # Resource directory starts immediately after the num_res uint32 offset table
-        res_dir_off = pos + self.num_res * 4
-        self.textures: list[IffTexture] = self._parse_textures(raw_bytes, res_dir_off)
+        self.res_dir_off = pos + self.num_res * 4
+        self.textures: list[IffTexture] = self._parse_textures(raw_bytes, self.res_dir_off)
         self._classify_textures()
 
     @classmethod
@@ -273,7 +277,19 @@ class CyberfaceIff:
         cursor = self.hdr_sz
 
         for idx, meta in enumerate(self.sections_meta):
-            if idx == 1:
+            if idx == 0 and self.sec0_dirty:
+                new_sec0_bytes = bytes(self.sec0)
+                if meta.get("is_zlib", meta["ctype"] in (5, 6)):
+                    zstream = zlib.compress(new_sec0_bytes, level=9)
+                    new_cmp = 16 + len(zstream)
+                    zkind = int(meta.get("zkind", meta["ctype"] or 6))
+                    zheader = b"ZLIB" + struct.pack(">III", len(new_sec0_bytes), new_cmp, zkind)
+                    blk = zheader + zstream
+                else:
+                    blk = new_sec0_bytes
+                    new_cmp = len(blk)
+                struct.pack_into("<I", header, meta["hdr_pos"] + 12, len(new_sec0_bytes))
+            elif idx == 1:
                 if meta.get("is_zlib", meta["ctype"] in (5, 6)):
                     zstream = zlib.compress(new_sec1_bytes, level=9)
                     new_cmp = 16 + len(zstream)
