@@ -984,7 +984,8 @@ function updateMesh3dUI() {
   const hiClr = $("clearHiheadObjBtn");
   if (hiSt) {
     if (m.hiheadObj && m.hiheadInfo) {
-      hiSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.hiheadName)} (${m.hiheadInfo.verts.toLocaleString()} verts, max sculpt ${m.hiheadInfo.max_displacement} cm)</span>`;
+      const uvNote = m.hiheadInfo.moved_uvs_pct > 0 ? `, ${m.hiheadInfo.moved_uvs_pct}% UVs aligned` : "";
+      hiSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.hiheadName)} (${m.hiheadInfo.verts.toLocaleString()} verts, max sculpt ${m.hiheadInfo.max_displacement} cm${uvNote})</span>`;
       if (hiClr) hiClr.style.display = "inline-block";
     } else {
       hiSt.textContent = "Optional — close-up, menus & cutscenes";
@@ -996,10 +997,11 @@ function updateMesh3dUI() {
   const loClr = $("clearLowheadObjBtn");
   if (loSt) {
     if (m.lowheadObj && m.lowheadInfo) {
-      loSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.lowheadName)} (${m.lowheadInfo.verts.toLocaleString()} verts, max sculpt ${m.lowheadInfo.max_displacement} cm)</span>`;
+      const uvNote = m.lowheadInfo.moved_uvs_pct > 0 ? `, ${m.lowheadInfo.moved_uvs_pct}% UVs aligned` : "";
+      loSt.innerHTML = `<span style="color:#4ade80;">✅ ${escapeHtml(m.lowheadName)} (${m.lowheadInfo.verts.toLocaleString()} verts, max sculpt ${m.lowheadInfo.max_displacement} cm${uvNote})</span>`;
       if (loClr) loClr.style.display = "inline-block";
     } else if (m.hiheadObj && $("autoSyncLowheadCheck")?.checked) {
-      loSt.innerHTML = `<span style="color:#7dd3fc;">✨ Will auto-sync from sculpted Hi-Res Head on import</span>`;
+      loSt.innerHTML = `<span style="color:#7dd3fc;">✨ Will auto-sync 3D shape & UVs from Hi-Res Head on import</span>`;
       if (loClr) loClr.style.display = "none";
     } else {
       loSt.textContent = "Optional — auto-synced from Hi-Res if empty";

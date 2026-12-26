@@ -507,6 +507,51 @@ def write_model_positions(
     }
 
 
+def write_model_uvs(
+    cf: CyberfaceIff,
+    model: IffModel,
+    new_uvs: list[Vec2],
+    *,
+    orig_uvs: list[Vec2] | None = None,
+) -> dict[str, Any]:
+    """
+    Quantize and inject edited UV0 coordinates (DirectX space: u in [0,1], v=0 top..1 bottom)
+    back into cf.vram for hihead or lowhead. Only touches vertices whose UV actually changed.
+    """
+    n = model.n_verts
+    if len(new_uvs) != n:
+        raise ValueError(f"UV count mismatch for {model.role}: expected {n}, got {len(new_uvs)}.")
+    if model.uv_rel_off < 0:
+        return {"uvs_updated": 0, "max_uv_delta": 0.0}
+
+    if orig_uvs is None:
+        _, _, orig_uvs = read_model_arrays(cf, model)
+
+    a_off = model.attr_vram_off
+    a_str = model.attr_stride
+    u_rel = model.uv_rel_off
+
+    updated = 0
+    max_delta = 0.0
+    for i, ((nu, nv), (ou, ov)) in enumerate(zip(new_uvs, orig_uvs)):
+        d = math.hypot(nu - ou, nv - ov)
+        if d > max_delta:
+            max_delta = d
+        if d > 5e-4:
+            cu = max(0.0, min(1.0, nu))
+            cv = max(0.0, min(1.0, nv))
+            struct.pack_into(
+                "<2h",
+                cf.vram,
+                a_off + i * a_str + u_rel,
+                _clamp_i16(cu * 32767.0),
+                _clamp_i16(cv * 32767.0),
+            )
+            updated += 1
+
+    return {"uvs_updated": updated, "max_uv_delta": round(max_delta, 4)}
+
+
 def export_model_to_obj_and_mtl(
     cf: CyberfaceIff,
     model: IffModel,
@@ -662,12 +707,16 @@ def export_blender_zip(
     return zip_buf.getvalue(), {"slug": slug, "files": exported_files, "models": model_meta}
 
 
-def parse_obj_vertices(obj_text: str) -> tuple[list[Vec3], dict[str, Any]]:
+def parse_obj_mesh(obj_text: str) -> tuple[list[Vec3], dict[int, list[Vec2]], dict[str, Any]]:
     """
-    Parse Wavefront .OBJ vertex positions ('v x y z') in exact file order and
-    auto-convert centered Blender decimeters back into native NBA 2K14 coordinates.
+    Parse Wavefront .OBJ vertex positions ('v x y z') and per-vertex UV coordinates
+    ('vt u v' mapped through 'f v/vt/...') in exact file order, auto-converting
+    centered Blender decimeters back into native NBA 2K14 coordinates and flipping
+    OBJ V=1-top back to DirectX V=0-top.
     """
     verts: list[Vec3] = []
+    uvs_raw: list[Vec2] = []
+    vt_by_vidx: dict[int, list[Vec2]] = defaultdict(list)
     declared_space: str | None = None
     declared_role: str | None = None
 
@@ -689,6 +738,29 @@ def parse_obj_vertices(obj_text: str) -> tuple[list[Vec3], dict[str, Any]]:
             parts = s.split()
             if len(parts) >= 4:
                 verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+        elif s.startswith("vt "):
+            parts = s.split()
+            if len(parts) >= 3:
+                # OBJ/Blender V=1 top -> DirectX V=0 top
+                uvs_raw.append((float(parts[1]), 1.0 - float(parts[2])))
+        elif s.startswith("f ") and uvs_raw:
+            n_v = len(verts)
+            n_vt = len(uvs_raw)
+            for tok in s.split()[1:]:
+                if "/" not in tok:
+                    continue
+                sub = tok.split("/")
+                if len(sub) < 2 or not sub[0] or not sub[1]:
+                    continue
+                vi = int(sub[0])
+                ti = int(sub[1])
+                vi = (vi - 1) if vi > 0 else (n_v + vi)
+                ti = (ti - 1) if ti > 0 else (n_vt + ti)
+                if 0 <= vi < n_v and 0 <= ti < n_vt:
+                    uv = uvs_raw[ti]
+                    cur = vt_by_vidx[vi]
+                    if not cur or all(abs(uv[0] - c[0]) > 1e-6 or abs(uv[1] - c[1]) > 1e-6 for c in cur):
+                        cur.append(uv)
 
     if not verts:
         raise ValueError("No vertices ('v x y z') found in uploaded .OBJ file.")
@@ -711,13 +783,50 @@ def parse_obj_vertices(obj_text: str) -> tuple[list[Vec3], dict[str, Any]]:
     bmin = [round(min(v[c] for v in native), 3) for c in range(3)]
     bmax = [round(max(v[c] for v in native), 3) for c in range(3)]
 
-    return native, {
+    return native, dict(vt_by_vidx), {
         "vertex_count": len(native),
+        "uv_count": len(uvs_raw),
         "detected_space": space,
         "declared_role": declared_role,
         "bbox_min": bmin,
         "bbox_max": bmax,
     }
+
+
+def parse_obj_vertices(obj_text: str) -> tuple[list[Vec3], dict[str, Any]]:
+    """Backwards-compatible wrapper returning only vertex positions and metadata."""
+    native, _, info = parse_obj_mesh(obj_text)
+    return native, info
+
+
+def _resolve_obj_uvs(vt_by_vidx: dict[int, list[Vec2]], orig_uvs: list[Vec2]) -> list[Vec2]:
+    """Resolve per-vertex UVs from OBJ face references against the base model's original UVs."""
+    if not vt_by_vidx:
+        return list(orig_uvs)
+    out: list[Vec2] = []
+    for i, ou in enumerate(orig_uvs):
+        cands = vt_by_vidx.get(i)
+        if not cands:
+            out.append(ou)
+        elif len(cands) == 1:
+            out.append(cands[0])
+        else:
+            best = min(cands, key=lambda c: (c[0] - ou[0]) ** 2 + (c[1] - ou[1]) ** 2)
+            out.append(best)
+    return out
+
+
+def _uv_stats(new_uvs: list[Vec2], orig_uvs: list[Vec2]) -> tuple[float, float]:
+    n = len(orig_uvs)
+    max_d = 0.0
+    moved = 0
+    for (nu, nv), (ou, ov) in zip(new_uvs, orig_uvs):
+        d = math.hypot(nu - ou, nv - ov)
+        if d > max_d:
+            max_d = d
+        if d > 5e-4:
+            moved += 1
+    return max_d, (moved * 100.0 / n if n else 0.0)
 
 
 def _displacement_stats(a: list[Vec3], b: list[Vec3]) -> tuple[float, float, float]:
@@ -741,12 +850,12 @@ def inspect_obj_against_iff(
     obj_text: str,
     expected_role: str | None = None,
 ) -> dict[str, Any]:
-    """Validate an uploaded .OBJ against the selected base .iff and compute sculpt displacement stats."""
+    """Validate an uploaded .OBJ against the selected base .iff and compute sculpt & UV stats."""
     models = parse_iff_models(cf)
     if not models:
         raise ValueError("Base .iff contains no 3D head models.")
 
-    native_verts, info = parse_obj_vertices(obj_text)
+    native_verts, vt_by_vidx, info = parse_obj_mesh(obj_text)
     n_obj = len(native_verts)
 
     matched: IffModel | None = None
@@ -780,8 +889,10 @@ def inspect_obj_against_iff(
             }
 
     assert matched is not None
-    orig_pos, _, _ = read_model_arrays(cf, matched)
+    orig_pos, _, orig_uvs = read_model_arrays(cf, matched)
     max_delta, mean_delta, moved_pct = _displacement_stats(native_verts, orig_pos)
+    resolved_uvs = _resolve_obj_uvs(vt_by_vidx, orig_uvs)
+    max_uv_delta, moved_uv_pct = _uv_stats(resolved_uvs, orig_uvs)
 
     return {
         "ok": True,
@@ -792,7 +903,20 @@ def inspect_obj_against_iff(
         "max_displacement": round(max_delta, 3),
         "avg_displacement": round(mean_delta, 3),
         "moved_vertices_pct": round(moved_pct, 1),
+        "max_uv_delta": round(max_uv_delta, 4),
+        "moved_uvs_pct": round(moved_uv_pct, 1),
     }
+
+
+def _model_face_skin_verts(model: IffModel) -> set[int]:
+    skin_vs: set[int] = set()
+    for dc in model.draw_calls:
+        if dc.material == "Face_Skin":
+            for a, b, c in dc.triangles:
+                skin_vs.add(a)
+                skin_vs.add(b)
+                skin_vs.add(c)
+    return skin_vs if skin_vs else set(range(model.n_verts))
 
 
 def _transfer_sculpt_deltas(
@@ -861,6 +985,83 @@ def _transfer_sculpt_deltas(
     return out
 
 
+def _transfer_uv_deltas(
+    orig_hi_pos: list[Vec3],
+    orig_hi_uv: list[Vec2],
+    new_hi_uv: list[Vec2],
+    hi_skin_verts: set[int],
+    orig_lo_pos: list[Vec3],
+    orig_lo_uv: list[Vec2],
+    lo_skin_verts: set[int],
+    k: int = 4,
+) -> list[Vec2]:
+    """
+    Smoothly transfer Face_Skin UV edits from Hi-Res Head onto Low-LOD Head
+    so texture alignment matches in both close-ups and gameplay camera.
+    """
+    skin_list = sorted(hi_skin_verts)
+    if not skin_list:
+        return list(orig_lo_uv)
+
+    deltas_hi = {
+        idx: (new_hi_uv[idx][0] - orig_hi_uv[idx][0], new_hi_uv[idx][1] - orig_hi_uv[idx][1])
+        for idx in skin_list
+    }
+    if max((abs(du) + abs(dv) for du, dv in deltas_hi.values()), default=0.0) < 5e-4:
+        return list(orig_lo_uv)
+
+    cell_sz = 2.0
+    inv_cell = 1.0 / cell_sz
+    grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+    for idx in skin_list:
+        hx, hy, hz = orig_hi_pos[idx]
+        grid[(int(math.floor(hx * inv_cell)), int(math.floor(hy * inv_cell)), int(math.floor(hz * inv_cell)))].append(idx)
+
+    out = list(orig_lo_uv)
+    for li in lo_skin_verts:
+        lx, ly, lz = orig_lo_pos[li]
+        cx = int(math.floor(lx * inv_cell))
+        cy = int(math.floor(ly * inv_cell))
+        cz = int(math.floor(lz * inv_cell))
+
+        cands: list[int] = []
+        for rad in (1, 2):
+            cands.clear()
+            for dx in range(-rad, rad + 1):
+                for dy in range(-rad, rad + 1):
+                    for dz in range(-rad, rad + 1):
+                        bucket = grid.get((cx + dx, cy + dy, cz + dz))
+                        if bucket:
+                            cands.extend(bucket)
+            if len(cands) >= k:
+                break
+        if len(cands) < k:
+            cands = skin_list
+
+        dists: list[tuple[float, int]] = []
+        for idx in cands:
+            hx, hy, hz = orig_hi_pos[idx]
+            d2 = (lx - hx) ** 2 + (ly - hy) ** 2 + (lz - hz) ** 2
+            dists.append((d2, idx))
+        dists.sort(key=lambda t: t[0])
+
+        w_sum = 0.0
+        tu = tv = 0.0
+        for d2, idx in dists[:k]:
+            w = 1.0 / (math.sqrt(d2) + 0.05)
+            du, dv = deltas_hi[idx]
+            tu += du * w
+            tv += dv * w
+            w_sum += w
+        inv_w = 1.0 / w_sum if w_sum > 0 else 0.0
+        ou, ov = orig_lo_uv[li]
+        out[li] = (
+            max(0.0, min(1.0, ou + tu * inv_w)),
+            max(0.0, min(1.0, ov + tv * inv_w)),
+        )
+    return out
+
+
 def inject_meshes_into_iff(
     cf: CyberfaceIff,
     *,
@@ -870,58 +1071,75 @@ def inject_meshes_into_iff(
     recompute_normals: bool = True,
 ) -> dict[str, Any]:
     """
-    Inject custom sculpted .OBJ meshes into an open CyberfaceIff in memory.
+    Inject custom sculpted .OBJ meshes (3D positions AND edited UVs) into an open CyberfaceIff.
     - If hihead_obj is supplied and lowhead_obj is NOT supplied (and auto_sync_lowhead=True),
-      automatically transfers the 3D sculpt onto the In-Game Low-LOD head as well!
+      automatically transfers both the 3D sculpt AND Face_Skin UV edits onto the In-Game Low-LOD head!
     """
     models = parse_iff_models(cf)
     by_role = {m.role: m for m in models}
     applied: list[dict[str, Any]] = []
 
+    m_hi: IffModel | None = None
     orig_hi_pos: list[Vec3] | None = None
     new_hi_pos: list[Vec3] | None = None
+    orig_hi_uv: list[Vec2] | None = None
+    new_hi_uv: list[Vec2] | None = None
 
     if hihead_obj:
         m_hi = by_role.get("hihead")
         if m_hi is None:
             raise ValueError("Selected base .iff does not contain a Hi-Res Head ('hihead') model.")
-        orig_hi_pos, _, _ = read_model_arrays(cf, m_hi)
-        new_hi_pos, info = parse_obj_vertices(hihead_obj)
+        orig_hi_pos, _, orig_hi_uv = read_model_arrays(cf, m_hi)
+        new_hi_pos, vt_by_vidx, info = parse_obj_mesh(hihead_obj)
         if len(new_hi_pos) != m_hi.n_verts:
             raise ValueError(
                 f"Hi-Res Head .OBJ vertex count mismatch: expected {m_hi.n_verts:,} verts, got {len(new_hi_pos):,} verts. "
                 "Make sure you exported from this same Base Headshape and did not add/delete vertices in Blender."
             )
         res = write_model_positions(cf, m_hi, new_hi_pos, recompute_normals=recompute_normals)
+        new_hi_uv = _resolve_obj_uvs(vt_by_vidx, orig_hi_uv)
+        uv_res = write_model_uvs(cf, m_hi, new_hi_uv, orig_uvs=orig_hi_uv)
         max_d, _, _ = _displacement_stats(new_hi_pos, orig_hi_pos)
         res["detected_space"] = info["detected_space"]
         res["max_displacement"] = round(max_d, 3)
+        res.update(uv_res)
         applied.append(res)
 
     if lowhead_obj:
         m_lo = by_role.get("lowhead")
         if m_lo is None:
             raise ValueError("Selected base .iff does not contain an In-Game Low-LOD Head ('lowhead') model.")
-        orig_lo_pos, _, _ = read_model_arrays(cf, m_lo)
-        new_lo_pos, info = parse_obj_vertices(lowhead_obj)
+        orig_lo_pos, _, orig_lo_uv = read_model_arrays(cf, m_lo)
+        new_lo_pos, vt_by_vidx, info = parse_obj_mesh(lowhead_obj)
         if len(new_lo_pos) != m_lo.n_verts:
             raise ValueError(
                 f"In-Game Low-LOD .OBJ vertex count mismatch: expected {m_lo.n_verts:,} verts, got {len(new_lo_pos):,} verts. "
                 "Make sure you exported from this same Base Headshape and did not add/delete vertices in Blender."
             )
         res = write_model_positions(cf, m_lo, new_lo_pos, recompute_normals=recompute_normals)
+        new_lo_uv = _resolve_obj_uvs(vt_by_vidx, orig_lo_uv)
+        uv_res = write_model_uvs(cf, m_lo, new_lo_uv, orig_uvs=orig_lo_uv)
         max_d, _, _ = _displacement_stats(new_lo_pos, orig_lo_pos)
         res["detected_space"] = info["detected_space"]
         res["max_displacement"] = round(max_d, 3)
+        res.update(uv_res)
         applied.append(res)
-    elif auto_sync_lowhead and orig_hi_pos is not None and new_hi_pos is not None and "lowhead" in by_role:
+    elif auto_sync_lowhead and m_hi is not None and orig_hi_pos is not None and new_hi_pos is not None and "lowhead" in by_role:
         m_lo = by_role["lowhead"]
-        orig_lo_pos, _, _ = read_model_arrays(cf, m_lo)
+        orig_lo_pos, _, orig_lo_uv = read_model_arrays(cf, m_lo)
         synced_lo_pos = _transfer_sculpt_deltas(orig_hi_pos, new_hi_pos, orig_lo_pos)
         res = write_model_positions(cf, m_lo, synced_lo_pos, recompute_normals=recompute_normals)
+        uv_res = {"uvs_updated": 0, "max_uv_delta": 0.0}
+        if orig_hi_uv is not None and new_hi_uv is not None:
+            synced_lo_uv = _transfer_uv_deltas(
+                orig_hi_pos, orig_hi_uv, new_hi_uv, _model_face_skin_verts(m_hi),
+                orig_lo_pos, orig_lo_uv, _model_face_skin_verts(m_lo),
+            )
+            uv_res = write_model_uvs(cf, m_lo, synced_lo_uv, orig_uvs=orig_lo_uv)
         max_d, _, _ = _displacement_stats(synced_lo_pos, orig_lo_pos)
         res["auto_synced_from_hihead"] = True
         res["max_displacement"] = round(max_d, 3)
+        res.update(uv_res)
         applied.append(res)
 
     return {"applied": applied}
