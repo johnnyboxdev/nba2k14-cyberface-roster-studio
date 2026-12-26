@@ -26,6 +26,24 @@ T0_NAME = 894418 * 8
 T_STRIDE = 5764
 NUM_TEAMS = 105
 
+# Verified 0x010B College / School / Country table (544 entries, 171-bit stride, char_off at +48b)
+COL0_BASE = 0xECD00 * 8 + 4
+COL_STRIDE = 171
+NUM_COLLEGES = 544
+DEFAULT_COLLEGE_NONE_ID = 304  # "None"
+DEFAULT_COLLEGE_PH_ID = 349    # "Philippines"
+
+# Verified 100% bare-arm, zero-accessory gear block (+125B..+137B, 13 bytes)
+# Matches Victor Oladipo (188), Anthony Bennett (57), Giannis (36), Udonis Haslem, Tyson Chandler.
+# Ensures zero leftover Kobe Bryant (+128B+3..5 = 6, +134B = 0x32) sleeve/color bits ever persist!
+CLEAN_GEAR_BYTES_125_137 = bytes([
+    0x00, 0x00, 0x00, 0x02, 0xA2, 0x00, 0x00, 0x00, 0x10, 0x2A, 0xAA, 0xAA, 0xA0
+])
+
+# Verified blank-slot empty 0x011B career-stat record ID pool (pid 966..1349 -> 0x0525..0x06C7)
+BLANK_STAT_ID_MIN = 0x0525
+BLANK_STAT_ID_MAX = 0x06C7
+
 NAME_BASE = 0x25ED40
 
 POSITIONS = ["PG", "SG", "SF", "PF", "C", "None"]
@@ -704,11 +722,18 @@ class RosterFile:
         mo = self.bb.read_bits(cur + 28, 4)
         dy = self.bb.read_bits(cur + 32, 5)
         jersey = self.bb.read_bits(cur + 5 * 8 + 4, 8)
+        college_tag = self.bb.read_bits(cur + 8 * 8, 16)
+        college_id = self.bb.read_bits(cur + 10 * 8, 16) if college_tag == 0x010B else DEFAULT_COLLEGE_NONE_ID
+        stat_id = self.bb.read_bits(cur + 18 * 8, 16)
         pos1 = self.bb.read_bits(cur + 25 * 8, 3)
         pos2 = self.bb.read_bits(cur + 25 * 8 + 3, 3)
         hand = self.bb.read_bits(cur + 27 * 8 + 7, 1)  # 0=Left, 1=Right
         dunk_hand = self.bb.read_bits(cur + 28 * 8, 2)  # 0=Left, 1=Right, 2=Either
         cf_id = self.bb.read_bits(cur + 30 * 8 + 2, 16)
+        years_pro = self.bb.read_bits(cur + 89 * 8, 5)
+        draft_pick = self.bb.read_bits(cur + 195 * 8 + 4, 6)
+        draft_round = self.bb.read_bits(cur + 300 * 8 + 5, 2)
+        first_season_ptr = self.bb.read_bits(cur + 42 * 8, 16)
         generic_face = self.bb.read_bits(cur + 121 * 8 + 2, 1)
         body_type = self.bb.read_bits(cur + 121 * 8 + 4, 2)
         muscle_tone = self.bb.read_bits(cur + 121 * 8 + 6, 1)
@@ -732,6 +757,12 @@ class RosterFile:
             "portrait_id": por,
             "cf_id": cf_id,
             "audio_id": audio_id,
+            "college_id": college_id,
+            "years_pro": years_pro,
+            "draft_round": draft_round,
+            "draft_pick": draft_pick,
+            "stat_id": stat_id,
+            "is_rookie": (years_pro == 0 and first_season_ptr == 0xFFFF),
             "generic_face": bool(generic_face),
             "birth_year": yr,
             "birth_month": mo,
@@ -747,6 +778,44 @@ class RosterFile:
             "ratings": ratings,
             "is_blank": last_name.startswith("****") or first_name.startswith("****"),
         }
+
+    def list_colleges(self) -> list[dict[str, Any]]:
+        """Read all 544 verified NBA 2K14 Schools / Colleges / Countries directly from the .ROS 0x010B table."""
+        items: list[dict[str, Any]] = []
+        cid = 0
+        while cid < 1024:
+            b = COL0_BASE + cid * COL_STRIDE
+            if b + COL_STRIDE >= len(self.buf) * 8:
+                break
+            tag = self.bb.read_bits(b, 16)
+            id_val = self.bb.read_bits(b + 16, 16)
+            if tag != 0x010B or id_val != cid:
+                break
+            co = self.bb.read_bits(b + 48, 16)
+            name = self.read_utf16(co).strip()
+            if name:
+                items.append({"id": cid, "name": name})
+            cid += 1
+
+        if not items:
+            # Safe fallback if a heavily modified roster shifted the 0x010B table
+            fallback = [
+                (304, "None"), (349, "Philippines"), (180, "High School"),
+                (116, "Duke"), (220, "Kentucky"), (306, "North Carolina"),
+                (484, "UCLA"), (216, "Kansas"), (450, "Syracuse"),
+                (197, "Indiana"), (457, "Texas"), (101, "Davidson"),
+                (510, "Wake Forest"), (141, "Florida"), (155, "Georgetown"),
+                (91, "Connecticut"), (176, "Harvard"), (491, "UNLV"),
+                (240, "Lower Merion (HS)"), (439, "St. Vincent-St. Mary (HS)"),
+            ]
+            items = [{"id": i, "name": n} for i, n in fallback]
+
+        # Put helpful top choices first (None, Philippines, High School), then alphabetical
+        priority_ids = [DEFAULT_COLLEGE_NONE_ID, DEFAULT_COLLEGE_PH_ID, 180]
+        by_id = {x["id"]: x for x in items}
+        top = [by_id[i] for i in priority_ids if i in by_id]
+        rest = sorted((x for x in items if x["id"] not in priority_ids), key=lambda x: x["name"].lower())
+        return top + rest
 
     def read_player_tendencies(self, pid: int) -> dict[str, int]:
         cur = self._player_base(pid)
@@ -790,9 +859,18 @@ class RosterFile:
             out[key] = self.bb.read_bits(cur + bit_off, nbits)
         return out
 
-    def write_player_gear(self, pid: int, gear: dict[str, Any]) -> dict[str, int]:
-        """Write verified NBA 2K14 Gear & Accessories bitfields safely clamped to valid ranges."""
+    def write_player_gear(self, pid: int, gear: dict[str, Any], *, reset_clean: bool = True) -> dict[str, int]:
+        """
+        Write verified NBA 2K14 Gear & Accessories bitfields safely clamped to valid ranges.
+        When reset_clean=True (default), first wipes +125B..+137B to the verified bare-arm baseline
+        (CLEAN_GEAR_BYTES_125_137) so zero leftover sleeve/color bits (e.g. Kobe's +128B+3..5=6, +134B=0x32)
+        ever survive when the user selects 'None'.
+        """
         cur = self._player_base(pid)
+        if reset_clean:
+            self.bb.write_bytes(cur + 125 * 8, CLEAN_GEAR_BYTES_125_137)
+            self.bb.write_bits(cur + 138 * 8 + 3, 3, 4)  # default headband logo front
+
         written: dict[str, int] = {}
         for key, (bit_off, nbits, max_val) in GEAR_BIT_LAYOUT.items():
             if key in gear and gear[key] is not None:
@@ -1139,8 +1217,10 @@ class RosterFile:
         dcur = self._player_base(dst_pid)
 
         if copy_hotzones:
-            # Hot zones: +128B..+143B (16 bytes)
-            self.bb.copy_bits(scur + 128 * 8, dcur + 128 * 8, 16 * 8)
+            # Real court hot-zones (+98B..+114B = 17 bytes) & play types (+139B..+141B = 3 bytes).
+            # NEVER copy +125B..+138B here — that is the Gear & Accessories block!
+            self.bb.copy_bits(scur + 98 * 8, dcur + 98 * 8, 17 * 8)
+            self.bb.copy_bits(scur + 139 * 8, dcur + 139 * 8, 3 * 8)
         if copy_shooting_anim:
             # Signature shot forms (+154B..+163B+2b = 74 bits) + Jumpshot/Release/Base/FT (+188B..+191B+4b = 28 bits)
             self.bb.copy_bits(scur + 154 * 8, dcur + 154 * 8, 74)
@@ -1149,8 +1229,10 @@ class RosterFile:
             # 15 Dunk Packages: +172B+1b .. +187B+1b (120 bits)
             self.bb.copy_bits(scur + 172 * 8 + 1, dcur + 172 * 8 + 1, 15 * 8)
         if copy_moves_anim:
-            # Signature Dribble / Layup / Post / Iso animations: +192B..+205B (14 bytes)
+            # Signature Dribble / Layup / Post / Iso animations: +192B..+205B (14 bytes), preserving DraftPick (+195B+4b)
+            saved_pick = self.bb.read_bits(dcur + 195 * 8 + 4, 6)
             self.bb.copy_bits(scur + 192 * 8, dcur + 192 * 8, 14 * 8)
+            self.bb.write_bits(dcur + 195 * 8 + 4, 6, saved_pick)
         if copy_sig_skills:
             # 5 Signature Skills (6-bit each at verified offsets, skipping 14-bit career awards)
             self.write_player_sig_skills(dst_pid, self.read_player_sig_skills(src_pid))
@@ -1383,6 +1465,123 @@ class RosterFile:
         self.bb.write_bits(pcur + 257 * 8 + 1, 16, 0)
         self.bb.write_bits(pcur + 260 * 8 + 1, 8, 0)
 
+    def _allocate_clean_stat_id(self, pid: int) -> int:
+        """
+        Return a clean, unshared empty 0x011B career-stat record ID from the blank-slot pool
+        (0x0525..0x06C7) for custom player pid (966..1349).
+        """
+        used_by_others: set[int] = set()
+        for other in range(NUM_PLAYERS):
+            if other == pid:
+                continue
+            ocur = self._player_base(other)
+            if self.bb.read_bits(ocur + 16 * 8, 16) == 0x011B:
+                used_by_others.add(self.bb.read_bits(ocur + 18 * 8, 16))
+
+        cur = self._player_base(pid)
+        cur_tag = self.bb.read_bits(cur + 16 * 8, 16)
+        cur_id = self.bb.read_bits(cur + 18 * 8, 16)
+        if cur_tag == 0x011B and BLANK_STAT_ID_MIN <= cur_id <= BLANK_STAT_ID_MAX and cur_id not in used_by_others:
+            return cur_id
+
+        preferred = BLANK_STAT_ID_MIN + max(0, pid - 966)
+        if BLANK_STAT_ID_MIN <= preferred <= BLANK_STAT_ID_MAX and preferred not in used_by_others:
+            return preferred
+
+        for cand in range(BLANK_STAT_ID_MIN, BLANK_STAT_ID_MAX + 1):
+            if cand not in used_by_others:
+                return cand
+        return cur_id
+
+    def reset_player_to_rookie(
+        self,
+        pid: int,
+        *,
+        draft_round: int = 0,
+        draft_pick: int = 0,
+        draft_team_id: int | None = None,
+        strip_arm_sleeves: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Convert player pid into a true 0-Years-Pro NBA 2K14 Rookie with ZERO career stats,
+        ZERO career awards/rings/MVPs, ZERO injury history, and a clean empty 0x011B stat pointer,
+        while preserving their 5 Signature Skills, ratings, tendencies, animations, and bio.
+        Optionally cleans Kobe's leftover arm-sleeve bits (+128B+3..5 & +134B) while keeping other gear.
+        """
+        cur = self._player_base(pid)
+
+        # 1. Restore/assign a clean empty 0x011B Career Stat Record ID (never Kobe's 0x000E!)
+        clean_stat_id = self._allocate_clean_stat_id(pid)
+        self.bb.write_bits(cur + 16 * 8, 16, 0x011B)
+        self.bb.write_bits(cur + 18 * 8, 16, clean_stat_id)
+
+        # 2. Clear injury state (+32B+2b .. +38B+7b = 54 bits) so Kobe's Achilles injury is gone
+        self.bb.write_bits(cur + 32 * 8 + 2, 54, 0)
+
+        # 3. Clear ALL 18+ Career Season Stat Row Pointers (+40B..+85B -> 0x3F followed by 45x 0xFF)
+        self.bb.write_bits(cur + 40 * 8, 8, 0x3F)
+        for b in range(41, 86):
+            self.bb.write_bits(cur + b * 8, 8, 0xFF)
+
+        # 4. Rookie experience (+88B = 0x0A: 2013 rookie class / 0 Years Pro; +89B..+94B = 0 seasons & 0 playoff history)
+        self.bb.write_bits(cur + 88 * 8, 8, 0x0A)
+        for b in range(89, 95):
+            self.bb.write_bits(cur + b * 8, 8, 0x00)
+
+        # 5. Clear career team/history/flags (+266B..+268B, +299B)
+        self.bb.write_bits(cur + 266 * 8, 24, 0)
+        self.bb.write_bits(cur + 299 * 8, 8, 0)
+
+        # 6. Zero ALL career awards (Rings, MVPs, Finals MVPs, All-Star, All-NBA) & career totals (+301B..+318B)
+        #    while preserving the player's 5 Signature Skills!
+        saved_sigs = self.read_player_sig_skills(pid)
+        self.bb.write_bytes(cur + 301 * 8, bytes([0x02, 0x80, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        self.bb.write_bytes(cur + 313 * 8, bytes([0x00, 0x00, 0x00, 0x02, 0x00, 0x00]))
+        self.write_player_sig_skills(pid, saved_sigs)
+
+        # 7. Write Draft Round (+300B+5b, 2b), Draft Pick (+195B+4b, 6b), and Draft Team (+12B..+15B)
+        dr = max(0, min(2, int(draft_round)))
+        dp = max(0, min(30, int(draft_pick))) if dr > 0 else 0
+        self.bb.write_bits(cur + 300 * 8 + 5, 2, dr)
+        self.bb.write_bits(cur + 195 * 8 + 4, 6, dp)
+        if dr > 0 and draft_team_id is not None and 0 <= int(draft_team_id) < NUM_TEAMS:
+            self.bb.write_bits(cur + 12 * 8, 16, 0x010A)
+            self.bb.write_bits(cur + 14 * 8, 16, int(draft_team_id))
+        else:
+            self.bb.write_bits(cur + 12 * 8, 32, 0)
+
+        # 8. Optionally clean leftover Kobe arm-sleeve bits (+128B+3..5 & +134B) and strip sleeves
+        if strip_arm_sleeves:
+            existing_gear = self.read_player_gear(pid)
+            existing_gear["left_arm_sleeve"] = 0
+            existing_gear["right_arm_sleeve"] = 0
+            self.write_player_gear(pid, existing_gear, reset_clean=True)
+
+        return {"pid": pid, "stat_id": clean_stat_id, "draft_round": dr, "draft_pick": dp}
+
+    def reset_all_custom_players_to_rookies(
+        self,
+        *,
+        strip_arm_sleeves: bool = True,
+        college_id: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Batch-convert every non-blank custom player (pid 966..1349) into a clean 0-Years-Pro Rookie
+        with zero career stats/awards and (optionally) clean bare-arm gear (removing leftover Kobe sleeves).
+        """
+        updated: list[dict[str, Any]] = []
+        for pid in range(966, 1350):
+            p = self.read_player(pid)
+            if p["is_blank"] or not (p["first_name"] or p["last_name"]):
+                continue
+            res = self.reset_player_to_rookie(pid, draft_round=0, draft_pick=0, strip_arm_sleeves=strip_arm_sleeves)
+            if college_id is not None and 0 <= int(college_id) < NUM_COLLEGES:
+                cur = self._player_base(pid)
+                self.bb.write_bits(cur + 8 * 8, 16, 0x010B)
+                self.bb.write_bits(cur + 10 * 8, 16, int(college_id))
+            updated.append({"pid": pid, "name": f"{p['first_name']} {p['last_name']}".strip(), "stat_id": res["stat_id"]})
+        return {"count": len(updated), "players": updated}
+
     def upsert_custom_player(
         self,
         *,
@@ -1397,6 +1596,10 @@ class RosterFile:
         hand: int = 1,  # 0=Left, 1=Right
         dunk_hand: int | None = None,  # 0=Left, 1=Right, 2=Either (defaults to hand)
         audio_id: int | None = None,  # Announcer voice ID (+292B+7b); 65535=Silent/Jersey # only
+        college_id: int | None = None,  # School / College / Country ID (+10B, 16b); 304=None, 349=Philippines
+        make_rookie: bool = True,  # True -> 0 Years Pro, zero career stats & awards, clean 0x011B StatID
+        draft_round: int = 0,  # 0=Undrafted, 1=1st Round, 2=2nd Round
+        draft_pick: int = 0,   # 1..30 within round (0 if Undrafted)
         skin_tone: int,
         body_type: int,
         muscle_tone: int,
@@ -1421,7 +1624,7 @@ class RosterFile:
         custom_team_color1: str = "",
         custom_team_color2: str = "",
         target_pid: int | None = None,
-        template_pid: int = 173,  # Kobe Bryant clean active template (animations, jumpshot, gear)
+        template_pid: int = 188,  # Victor Oladipo: clean 2013 Rookie (0 career stats, 0 awards, bare arms, healthy)
     ) -> dict[str, Any]:
         """
         Create a new custom player in an unused blank slot (or update an existing custom slot),
@@ -1431,14 +1634,16 @@ class RosterFile:
         pid = self.find_next_blank_player_slot() if target_pid is None else target_pid
 
         cur = self._player_base(pid)
-        # Preserve this slot's own dedicated 16-char Name Bank offsets & unique ASA_ID!
+        # Preserve this slot's own dedicated 16-char Name Bank offsets, unique ASA_ID, and unique empty 0x011B StatID!
         ln_co = self.bb.read_bits(cur - 26 * 8, 16)
         fn_co = self.bb.read_bits(cur - 22 * 8, 16)
         nk_co = self.bb.read_bits(cur - 18 * 8, 16)
+        orig_stat_tag = self.bb.read_bits(cur + 16 * 8, 16)
+        orig_stat_id = self.bb.read_bits(cur + 18 * 8, 16)
         orig_asa_id = self.bb.read_bits(cur + 271 * 8 + 1, 16)
 
         if is_new:
-            # Clone clean active NBA player template (animations, valid flags, tendencies, shoes, contracts).
+            # Clone clean 2013 NBA Rookie template (Victor Oladipo: 0 career stats, 0 awards, bare arms, healthy).
             # CRITICAL: A player record spans [cur - 32B, cur + 423B+4b) = 3644 bits (P_STRIDE):
             #   - [cur - 32B .. cur - 28B) is THIS player's 32-bit record header (0x0103, pid).
             #   - [cur - 28B .. cur + 423B+4b) is the 3612-bit (P_STRIDE - 32) player body.
@@ -1446,10 +1651,13 @@ class RosterFile:
             src_start = self._player_base(template_pid) - 28 * 8
             dst_start = cur - 28 * 8
             self.bb.copy_bits(src_start, dst_start, P_STRIDE - 32)
-            # Restore this slot's own dedicated Name Bank pointers & unique ASA_ID!
+            # Restore this slot's own dedicated Name Bank pointers, empty 0x011B StatID, and unique ASA_ID!
             self.bb.write_bits(cur - 26 * 8, 16, ln_co)
             self.bb.write_bits(cur - 22 * 8, 16, fn_co)
             self.bb.write_bits(cur - 18 * 8, 16, nk_co)
+            if orig_stat_tag == 0x011B:
+                self.bb.write_bits(cur + 16 * 8, 16, 0x011B)
+                self.bb.write_bits(cur + 18 * 8, 16, orig_stat_id)
             self.bb.write_bits(cur + 271 * 8 + 1, 16, orig_asa_id)
 
         # Always guarantee THIS player's -32B Record Header (0x0103, pid) AND SelfID (+296B+7b == pid)
@@ -1457,11 +1665,20 @@ class RosterFile:
         self.bb.write_bits(cur - 30 * 8, 16, pid)
         self.bb.write_bits(cur + 296 * 8 + 7, 16, pid)
 
-        # Announcer / Commentary Voice AudioID (+292B+7b): never leave new players stuck on Kobe (195)
+        # Announcer / Commentary Voice AudioID (+292B+7b): never leave new players stuck on a real NBA player's name
         if audio_id is not None:
             self.bb.write_bits(cur + 292 * 8 + 7, 16, max(0, min(65535, int(audio_id))))
         elif is_new:
             self.bb.write_bits(cur + 292 * 8 + 7, 16, 65535)
+
+        # School / College / Country (+8B = 0x010B tag, +10B = 16-bit CollegeID)
+        if college_id is not None:
+            cid_val = max(0, min(NUM_COLLEGES - 1, int(college_id)))
+            self.bb.write_bits(cur + 8 * 8, 16, 0x010B)
+            self.bb.write_bits(cur + 10 * 8, 16, cid_val)
+        elif is_new:
+            self.bb.write_bits(cur + 8 * 8, 16, 0x010B)
+            self.bb.write_bits(cur + 10 * 8, 16, DEFAULT_COLLEGE_NONE_ID)
 
         # Selective Animation & Hot Zone DNA copying (mix-and-match from any real NBA player!)
         if anim_shooting_pid is not None and anim_shooting_pid >= 0:
@@ -1479,13 +1696,27 @@ class RosterFile:
                 dval = max(0, min(63, int(dunk_packages[idx])))
                 self.bb.write_bits(cur + 172 * 8 + 1 + idx * 8, 8, dval)
 
+        # Rookie Mode: zero career stats, season history, career awards, injuries, and set draft info
+        # Applied AFTER anim_moves_pid so DraftPick (+195B+4b) is never overwritten,
+        # and BEFORE signature_skills so chosen badges are written cleanly!
+        if make_rookie:
+            self.reset_player_to_rookie(
+                pid,
+                draft_round=draft_round,
+                draft_pick=draft_pick,
+                draft_team_id=team_id if (draft_round > 0 and team_id is not None and team_id >= 0) else None,
+                strip_arm_sleeves=False,
+            )
+
         # Optional 5 Signature Skills (Badges) overrides
         if signature_skills is not None:
             self.write_player_sig_skills(pid, signature_skills)
 
-        # Optional Gear & Accessories overrides (applied AFTER hotzones copy so chosen gear always wins!)
+        # Gear & Accessories overrides (always resets +125B..+137B to clean bare-arm baseline first!)
         if gear is not None:
-            self.write_player_gear(pid, gear)
+            self.write_player_gear(pid, gear, reset_clean=True)
+        elif is_new:
+            self.write_player_gear(pid, GEAR_PRESETS["clean"], reset_clean=True)
 
         # Write UTF-16LE First & Last Name into this slot's 16-char buffers
         self.write_utf16_in_place(fn_co, first_name or "Player", max_chars=16)

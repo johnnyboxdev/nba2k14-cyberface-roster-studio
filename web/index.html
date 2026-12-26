@@ -502,6 +502,17 @@
             <small class="hint">Pick any voiced NBA 2K14 name so the announcer stops calling created players "Kobe" — or leave Silent for jersey # only.</small>
           </div>
 
+          <div class="form-group">
+            <label for="collegeSelect">🎓 School / College / From (544 NBA 2K14 Schools)</label>
+            <input type="text" id="collegeFilter" placeholder="Search 544 schools/countries (e.g. Philippines, Duke, Kentucky, UCLA, High School, None)..." style="margin-bottom:6px;" autocomplete="off" />
+            <select id="collegeSelect">
+              <option value="304">None</option>
+              <option value="349">Philippines</option>
+              <option value="180">High School</option>
+            </select>
+            <small class="hint">Reads all 544 built-in schools &amp; countries directly from your <code>.ROS</code> file (including <strong>Philippines</strong>, High School, and all NCAA colleges).</small>
+          </div>
+
           <div class="form-row-3">
             <div class="form-group">
               <label for="birthYearInput">Birth Year</label>
@@ -517,14 +528,50 @@
             </div>
           </div>
 
+          <div class="form-group" style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.02);">
+            <label class="checkbox-label" style="margin-bottom:8px;">
+              <input type="checkbox" id="makeRookieCheck" checked />
+              <span><strong>🆕 Rookie Mode (0 Years Pro &amp; Zero Career Stats/Awards)</strong></span>
+            </label>
+            <div class="form-row-2" id="rookieDraftRow">
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="draftRoundSelect">Draft Status</label>
+                <select id="draftRoundSelect">
+                  <option value="0" selected>Undrafted Rookie (2013)</option>
+                  <option value="1">1st Round Pick (2013)</option>
+                  <option value="2">2nd Round Pick (2013)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="draftPickInput">Pick # in Round (1–30)</label>
+                <input type="number" id="draftPickInput" min="0" max="30" value="0" disabled />
+              </div>
+            </div>
+            <small class="hint" style="display:block; margin-top:6px;">Wipes all veteran career stats, season history, rings/MVPs, and injury flags so your player starts fresh as a true NBA 2K14 Rookie.</small>
+          </div>
+
           <div class="form-group">
             <label for="targetPidSelect">Roster Slot Mode</label>
             <div class="ros-input-row">
               <select id="targetPidSelect">
-                <option value="">Create Brand-New Player (uses unused blank slot — zero NBA players replaced)</option>
+                <option value="">Create Brand-New Player (unused slot — zero NBA players replaced)</option>
               </select>
               <button id="loadExistingPlayerBtn" class="btn btn-secondary" style="white-space:nowrap; display:none;">Load Player</button>
             </div>
+          </div>
+
+          <div class="form-group" style="padding:10px 12px; border:1px dashed var(--border); border-radius:10px; background:rgba(249,115,22,0.05);">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div>
+                <strong style="font-size:13px;">🛠️ Fix Already-Created Custom Players</strong>
+                <div class="hint" style="margin-top:2px;">Convert all existing custom players in your <code>.ROS</code> to 0-Years-Pro Rookies (zero Kobe career stats) &amp; clean leftover arm sleeves in 1 click.</div>
+              </div>
+              <button type="button" id="resetCustomRookiesBtn" class="btn btn-secondary" style="white-space:nowrap;">🎓 Make All Custom Players Rookies</button>
+            </div>
+            <label class="checkbox-label" style="margin-top:8px;">
+              <input type="checkbox" id="resetStripSleevesCheck" checked />
+              <span style="font-size:12px;">Also remove leftover arm sleeves from existing custom players (bare arms)</span>
+            </label>
           </div>
         </div>
 

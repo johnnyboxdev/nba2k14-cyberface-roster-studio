@@ -223,6 +223,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
         "custom_players": [],
         "all_players": [],
         "audio_names": [],
+        "colleges": [],
     }
     cf_to_player_name: dict[int, str] = {}
     if ros_path.exists() and ros_path.is_file():
@@ -241,6 +242,7 @@ def _scan_environment(game_dir_str: str, ros_path_str: str) -> dict[str, Any]:
                 "custom_players": rf.list_custom_players(),
                 "all_players": all_pl,
                 "audio_names": rf.list_audio_names(),
+                "colleges": rf.list_colleges(),
                 "next_blank_pid": rf.find_next_blank_player_slot(),
             }
         except Exception as exc:
@@ -589,6 +591,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                     hand=int(player_cfg.get("hand", 1)),
                     dunk_hand=int(player_cfg["dunk_hand"]) if player_cfg.get("dunk_hand") not in (None, "") else None,
                     audio_id=int(player_cfg["audio_id"]) if player_cfg.get("audio_id") not in (None, "") else None,
+                    college_id=int(player_cfg["college_id"]) if player_cfg.get("college_id") not in (None, "") else None,
+                    make_rookie=bool(player_cfg.get("make_rookie", True)),
+                    draft_round=int(player_cfg.get("draft_round", 0) or 0),
+                    draft_pick=int(player_cfg.get("draft_pick", 0) or 0),
                     skin_tone=int(player_cfg.get("skin_tone", gen["recommended_skin_tone"])),
                     body_type=int(player_cfg.get("body_type", 2)),
                     muscle_tone=int(player_cfg.get("muscle_tone", 1)),
@@ -638,6 +644,23 @@ class StudioHandler(BaseHTTPRequestHandler):
                     return
                 rf = RosterFile.from_file(ros_path)
                 self._send_json({"ok": True, "dna": rf.read_player_dna(pid)})
+                return
+
+            if parsed.path == "/api/reset-custom-rookies":
+                ros_path = Path(body.get("ros_path", ""))
+                if not ros_path.exists():
+                    self._send_json({"error": f"Roster file not found: {ros_path}"}, status=404)
+                    return
+                strip_sleeves = bool(body.get("strip_arm_sleeves", True))
+                college_raw = body.get("college_id")
+                cid = int(college_raw) if college_raw not in (None, "") else None
+                rf = RosterFile.from_file(ros_path)
+                reset_res = rf.reset_all_custom_players_to_rookies(
+                    strip_arm_sleeves=strip_sleeves,
+                    college_id=cid,
+                )
+                save_res = rf.save(ros_path, make_backup=True)
+                self._send_json({"ok": True, "reset": reset_res, "roster": save_res})
                 return
 
             if parsed.path == "/api/team-details":

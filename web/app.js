@@ -674,6 +674,19 @@ async function loadExistingCustomPlayer() {
     if ($("dunkHandSelect")) $("dunkHandSelect").value = String(p.dunk_hand ?? (p.hand ?? 1));
     if ($("audioNameFilter")) $("audioNameFilter").value = "";
     renderAudioNamesDropdown("", p.audio_id != null ? p.audio_id : 65535);
+    if ($("collegeFilter")) $("collegeFilter").value = "";
+    renderCollegesDropdown("", p.college_id != null ? p.college_id : 304);
+    if ($("makeRookieCheck")) {
+      $("makeRookieCheck").checked = Boolean(p.is_rookie !== false);
+    }
+    if ($("draftRoundSelect")) {
+      $("draftRoundSelect").value = String(p.draft_round ?? 0);
+    }
+    if ($("draftPickInput")) {
+      const dr = parseInt($("draftRoundSelect")?.value || "0", 10);
+      $("draftPickInput").disabled = dr === 0;
+      $("draftPickInput").value = dr > 0 ? String(p.draft_pick || 1) : "0";
+    }
     $("birthYearInput").value = p.birth_year || 1994;
     $("birthMonthInput").value = p.birth_month || 6;
     $("birthDayInput").value = p.birth_day || 15;
@@ -776,6 +789,7 @@ async function scanFolders() {
         pidSel.appendChild(opt);
       }
       renderAudioNamesDropdown($("audioNameFilter") ? $("audioNameFilter").value : "");
+      renderCollegesDropdown($("collegeFilter") ? $("collegeFilter").value : "");
       populateTeamsDropdown();
       populateTeamStudioDropdown();
     }
@@ -820,6 +834,41 @@ function renderAudioNamesDropdown(query = "", forceSelectId = null) {
     const opt = document.createElement("option");
     opt.value = String(forceSelectId);
     opt.textContent = `Custom Audio ID #${forceSelectId}`;
+    sel.prepend(opt);
+    sel.value = String(forceSelectId);
+  }
+}
+
+function renderCollegesDropdown(query = "", forceSelectId = null) {
+  const sel = $("collegeSelect");
+  if (!sel) return;
+  const all = state.scan?.roster?.colleges || [
+    { id: 304, name: "None" },
+    { id: 349, name: "Philippines" },
+    { id: 180, name: "High School" },
+  ];
+  const prevVal = forceSelectId !== null ? String(forceSelectId) : sel.value || "304";
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? all.filter((c) => (c.name || "").toLowerCase().includes(q) || String(c.id).includes(q))
+    : all;
+
+  if (!filtered.length) {
+    sel.innerHTML = `<option value="304">No school matched "${escapeHtml(query)}" (falls back to None)</option>`;
+    return;
+  }
+
+  sel.innerHTML = filtered.map((c) => {
+    const badge = c.id === 349 ? "🇵🇭 " : (c.id === 304 ? "— " : "");
+    return `<option value="${c.id}">${badge}${escapeHtml(c.name)} (#${c.id})</option>`;
+  }).join("");
+
+  if (prevVal && filtered.some((c) => String(c.id) === prevVal)) {
+    sel.value = prevVal;
+  } else if (forceSelectId !== null) {
+    const opt = document.createElement("option");
+    opt.value = String(forceSelectId);
+    opt.textContent = `School ID #${forceSelectId}`;
     sel.prepend(opt);
     sel.value = String(forceSelectId);
   }
@@ -1871,6 +1920,10 @@ async function runImport() {
         hand: parseInt($("handSelect")?.value ?? "1", 10),
         dunk_hand: parseInt($("dunkHandSelect")?.value ?? "1", 10),
         audio_id: parseInt($("audioIdSelect")?.value ?? "65535", 10),
+        college_id: parseInt($("collegeSelect")?.value ?? "304", 10),
+        make_rookie: Boolean($("makeRookieCheck")?.checked ?? true),
+        draft_round: parseInt($("draftRoundSelect")?.value ?? "0", 10),
+        draft_pick: parseInt($("draftPickInput")?.value ?? "0", 10),
         height_ft: parseInt($("heightFtInput").value, 10),
         height_in: parseInt($("heightInInput").value, 10),
         weight_lbs: parseFloat($("weightInput").value || "195"),
@@ -2004,15 +2057,20 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("dunkHandSelect")) $("dunkHandSelect").value = "1";
   if ($("audioNameFilter")) $("audioNameFilter").value = "";
   renderAudioNamesDropdown("", 65535);
+  if ($("collegeFilter")) $("collegeFilter").value = "";
+  renderCollegesDropdown("", 304);
+  if ($("makeRookieCheck")) $("makeRookieCheck").checked = true;
+  if ($("draftRoundSelect")) $("draftRoundSelect").value = "0";
+  if ($("draftPickInput")) { $("draftPickInput").value = "0"; $("draftPickInput").disabled = true; }
   state.selectedDnaPlayer = null;
   if ($("dnaSearchInput")) $("dnaSearchInput").value = "";
   if ($("dnaSearchResults")) $("dnaSearchResults").style.display = "none";
   if ($("copyDnaBtn")) $("copyDnaBtn").disabled = true;
-  if ($("dnaSourceBadge")) $("dnaSourceBadge").textContent = "Template: Kobe Bryant";
-  state.animShooting = { pid: null, label: "Default (Kobe Bryant)" };
-  state.animMoves = { pid: null, label: "Default (Kobe Bryant)" };
-  state.animDunks = { pid: null, label: "Default (Kobe Bryant)" };
-  state.animHotZones = { pid: null, label: "Default (Kobe Bryant)" };
+  if ($("dnaSourceBadge")) $("dnaSourceBadge").textContent = "Template: Clean 2013 Rookie";
+  state.animShooting = { pid: null, label: "Default (Clean Rookie)" };
+  state.animMoves = { pid: null, label: "Default (Clean Rookie)" };
+  state.animDunks = { pid: null, label: "Default (Clean Rookie)" };
+  state.animHotZones = { pid: null, label: "Default (Clean Rookie)" };
   state.dunkPackages = [4, 12, 16, 13, 35, 25, 3, 23, 42, 36, 24, 34, 39, 47, 41];
   state.dunksEditedManually = false;
   renderDunkSlots();
@@ -2037,6 +2095,47 @@ function resetPlayerForm(goToFaceTab = true) {
 
   if (goToFaceTab) switchTab("face");
   showToast(`Ready for a new player (CF #${$("cfIdInput").value})! Upload a photo in Step 1.`);
+}
+
+async function resetAllCustomPlayersToRookies() {
+  const rosPath = $("rosPathInput").value.trim();
+  if (!rosPath) {
+    showToast("Select a .ROS roster file first!");
+    return;
+  }
+  const stripSleeves = Boolean($("resetStripSleevesCheck")?.checked ?? true);
+  const btn = $("resetCustomRookiesBtn");
+  const origLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Resetting...";
+  try {
+    const res = await fetch("/api/reset-custom-rookies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ros_path: rosPath,
+        strip_arm_sleeves: stripSleeves,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || "Rookie reset failed");
+    const cnt = data.reset?.count || 0;
+    const names = (data.reset?.players || []).map((p) => p.name).slice(0, 5).join(", ");
+    if (cnt === 0) {
+      showToast("No existing custom players found in this roster yet.");
+    } else {
+      showToast(
+        `Converted ${cnt} custom player${cnt === 1 ? "" : "s"} (${names}${cnt > 5 ? ", ..." : ""}) to 0-Years-Pro Rookies` +
+        (stripSleeves ? " & stripped leftover arm sleeves!" : "!")
+      );
+    }
+    await scanFolders();
+  } catch (err) {
+    showToast("Rookie reset failed: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origLabel;
+  }
 }
 
 async function repairRosterFile() {
@@ -2343,6 +2442,37 @@ function setupEventListeners() {
   }
   if ($("audioIdSelect")) {
     $("audioIdSelect").addEventListener("change", refreshImportSummary);
+  }
+  if ($("collegeFilter")) {
+    $("collegeFilter").addEventListener("input", (e) => {
+      renderCollegesDropdown(e.target.value);
+      refreshImportSummary();
+    });
+  }
+  if ($("collegeSelect")) {
+    $("collegeSelect").addEventListener("change", refreshImportSummary);
+  }
+  if ($("draftRoundSelect")) {
+    $("draftRoundSelect").addEventListener("change", () => {
+      const dr = parseInt($("draftRoundSelect").value || "0", 10);
+      const pickInp = $("draftPickInput");
+      if (pickInp) {
+        pickInp.disabled = dr === 0;
+        if (dr === 0) pickInp.value = "0";
+        else if (parseInt(pickInp.value || "0", 10) < 1) pickInp.value = "1";
+      }
+      refreshImportSummary();
+    });
+  }
+  if ($("makeRookieCheck")) {
+    $("makeRookieCheck").addEventListener("change", () => {
+      const row = $("rookieDraftRow");
+      if (row) row.style.opacity = $("makeRookieCheck").checked ? "1" : "0.45";
+      refreshImportSummary();
+    });
+  }
+  if ($("resetCustomRookiesBtn")) {
+    $("resetCustomRookiesBtn").addEventListener("click", resetAllCustomPlayersToRookies);
   }
   for (const id of ["customTeamCity", "customTeamName", "customTeamAbbr", "firstNameInput", "lastNameInput", "jerseyInput", "pos1Select", "heightFtInput", "heightInInput", "weightInput"]) {
     $(id).addEventListener("input", refreshImportSummary);
