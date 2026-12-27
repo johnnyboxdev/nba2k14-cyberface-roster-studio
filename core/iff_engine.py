@@ -202,38 +202,104 @@ class CyberfaceIff:
         return self._extract_valid_txtrs(scan_txtrs)
 
     def _classify_textures(self) -> None:
-        """Identify face_diffuse, face_normal, body_arms, and face_ao dynamically."""
-        dxt5_list = [t for t in self.textures if t.fourcc == b"DXT5"]
+        """Identify face_diffuse, face_normal, body_arms, face_ao, and 3D hair_diffuse / hair_normal dynamically."""
+        alpha_list = [t for t in self.textures if t.fourcc in (b"DXT5", b"DXT3")]
         dxt1_list = [t for t in self.textures if t.fourcc == b"DXT1"]
 
-        # Classify DXT5 textures: green-dominant => face_normal; other => face_diffuse
-        for t in dxt5_list:
+        green_normals: list[IffTexture] = []
+        color_alpha: list[tuple[IffTexture, Image.Image]] = []
+
+        for t in alpha_list:
             img = self.extract_texture(t)
-            small = img.resize((32, 32), Image.Resampling.BILINEAR).convert("RGB")
-            px = list(small.getdata())
+            small_rgb = img.resize((32, 32), Image.Resampling.BILINEAR).convert("RGB")
+            px = list(small_rgb.getdata())
             avg_r = sum(p[0] for p in px) / len(px)
             avg_g = sum(p[1] for p in px) / len(px)
             avg_b = sum(p[2] for p in px) / len(px)
             if avg_g > avg_r * 1.25 and avg_g > avg_b * 1.25:
-                t.role = "face_normal"
+                green_normals.append(t)
             else:
-                t.role = "face_diffuse"
+                color_alpha.append((t, img))
 
-        # Classify DXT1 textures: largest => body_arms; smaller/grayscale => face_ao
+        # 1. Distinguish face_normal vs hair_normal among green DXT5nm textures
+        if green_normals:
+            green_normals.sort(
+                key=lambda t: (
+                    1 if t.name_hash == 0x55FCC17E else 0,
+                    1 if (t.width == t.height and t.width >= 512) else 0,
+                    t.width * t.height,
+                ),
+                reverse=True,
+            )
+            green_normals[0].role = "face_normal"
+            for idx, ht in enumerate(green_normals[1:], start=1):
+                ht.role = "hair_normal" if idx == 1 else f"hair_normal_{idx}"
+
+        # 2. Distinguish face_diffuse vs 3D hair_diffuse among color DXT5/DXT3 textures
+        hair_count = 0
+        if color_alpha:
+            def _face_score(item: tuple[IffTexture, Image.Image]) -> float:
+                t, im = item
+                sc = 0.0
+                if t.name_hash == 0xAE2D486A:
+                    sc += 120.0
+                if t.width == t.height and t.width >= 512:
+                    sc += 45.0
+                elif t.width * t.height >= 262144:
+                    sc += 20.0
+                # Center face skin tone check
+                sm = im.resize((32, 32), Image.Resampling.BILINEAR).convert("RGBA")
+                sm_px = list(sm.getdata())
+                trans_frac = sum(1 for p in sm_px if p[3] < 28) / len(sm_px)
+                if trans_frac > 0.20:
+                    sc -= 50.0  # Strong alpha cutout transparency => 3D hair strands!
+                ctr = sm.crop((9, 9, 23, 22))
+                cpx = list(ctr.getdata())
+                warm_frac = sum(1 for r, g, b, _ in cpx if r > 65 and r >= g and g >= b - 6) / max(1, len(cpx))
+                sc += warm_frac * 35.0
+                return sc
+
+            color_alpha.sort(key=_face_score, reverse=True)
+            color_alpha[0][0].role = "face_diffuse"
+            for ht, _ in color_alpha[1:]:
+                hair_count += 1
+                ht.role = "hair_diffuse" if hair_count == 1 else f"hair_diffuse_{hair_count}"
+
+        # 3. Classify DXT1 textures: body_arms, face_ao, and any extra solid 3D hair cap texture
         if dxt1_list:
-            dxt1_sorted = sorted(dxt1_list, key=lambda t: t.width * t.height, reverse=True)
-            for idx, t in enumerate(dxt1_sorted):
+            scored_dxt1: list[tuple[IffTexture, float]] = []
+            for t in dxt1_list:
                 img = self.extract_texture(t)
                 small = img.resize((32, 32), Image.Resampling.BILINEAR).convert("RGB")
                 px = list(small.getdata())
                 chroma = sum(abs(p[0] - p[1]) + abs(p[1] - p[2]) for p in px) / len(px)
-                if chroma < 12.0 or (idx > 0 and t.width <= 256):
+                scored_dxt1.append((t, chroma))
+
+            # Pick body_arms first (known hash 0x1121a627 or largest colorful DXT1)
+            body_cand = max(
+                scored_dxt1,
+                key=lambda item: (
+                    1 if item[0].name_hash == 0x1121A627 else 0,
+                    1 if item[1] >= 10.0 else 0,
+                    item[0].width * item[0].height,
+                ),
+            )[0]
+            body_cand.role = "body_arms"
+
+            # Remaining DXT1s: known AO hash or grayscale => face_ao; colorful extra => 3D hair cap!
+            ao_assigned = False
+            for t, chroma in scored_dxt1:
+                if t is body_cand:
+                    continue
+                if not ao_assigned and (t.name_hash == 0x1F963CE5 or chroma < 12.0):
                     t.role = "face_ao"
-                elif t.role == "other":
-                    t.role = "body_arms"
-            # Guarantee at least one body_arms if none assigned
-            if not any(t.role == "body_arms" for t in dxt1_list):
-                dxt1_sorted[0].role = "body_arms"
+                    ao_assigned = True
+                elif not ao_assigned and t.width <= 256 and t.height <= 256 and chroma < 18.0:
+                    t.role = "face_ao"
+                    ao_assigned = True
+                else:
+                    hair_count += 1
+                    t.role = "hair_diffuse" if hair_count == 1 else f"hair_diffuse_{hair_count}"
 
     def get_texture_by_role(self, role: str) -> IffTexture | None:
         for t in self.textures:
@@ -241,8 +307,12 @@ class CyberfaceIff:
                 return t
         return None
 
+    def get_hair_textures(self) -> list[IffTexture]:
+        """Return all 3D hair diffuse textures (hair_diffuse, hair_diffuse_2, ...) in this .iff."""
+        return [t for t in self.textures if t.role == "hair_diffuse" or t.role.startswith("hair_diffuse_")]
+
     def extract_texture(self, tex: IffTexture) -> Image.Image:
-        level0_sz = (tex.width * tex.height) if tex.fourcc == b"DXT5" else (tex.width * tex.height // 2)
+        level0_sz = (tex.width * tex.height) if tex.fourcc in (b"DXT5", b"DXT3") else (tex.width * tex.height // 2)
         raw = bytes(self.vram[tex.vram_off : tex.vram_off + level0_sz])
         return decode_dxt_surface(raw, tex.width, tex.height, tex.fourcc)
 

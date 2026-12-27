@@ -44,6 +44,8 @@ const state = {
   // Hairstyle Studio state
   hairColor: "#1f1c1a",
   hairCategory: "all",
+  baseHasHair3d: false,
+  baseHairCount: 0,
   // Optional 3D Blender (.OBJ) Head Sculpting state
   mesh3d: {
     baseModels: [],
@@ -954,7 +956,14 @@ async function loadBaseGhost(iffPath) {
     });
     const data = await res.json();
     state.mesh3d.baseModels = Array.isArray(data.models) ? data.models : [];
+    state.baseHasHair3d = Boolean(data.has_hair_3d);
+    state.baseHairCount = Number(data.hair_texture_count || 0);
     updateMesh3dUI();
+    updateHair3dPreview(data.hair_diffuse || null, state.baseHasHair3d, state.baseHairCount);
+    syncHairPaintControls();
+    if (state.baseHasHair3d && $("recolor3dHairCheck")?.checked) {
+      previewHair3dOnly();
+    }
     if (data.face_diffuse_rgb) {
       const img = new Image();
       img.onload = () => {
@@ -1066,7 +1075,7 @@ async function export3dPackForBlender() {
         use_custom_face_texture: useCustomTex,
         front_photo: useCustomTex ? state.frontPhotoDataUrl : null,
         side_photo: useCustomTex ? state.sidePhotoDataUrl : null,
-        face_params: useCustomTex ? getFaceParams() : {},
+        face_params: getFaceParams(),
       }),
     });
     if (!res.ok) {
@@ -1082,7 +1091,7 @@ async function export3dPackForBlender() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast("Downloaded Blender 3D Pack (.ZIP with hihead.obj, lowhead.obj, .mtl & face_diffuse.png)!");
+    showToast("Downloaded Blender 3D Pack (.ZIP with hihead.obj, lowhead.obj, .mtl, face_diffuse.png & hair_diffuse.png)!");
   } catch (err) {
     showToast("3D Export failed: " + err.message);
   } finally {
@@ -1786,6 +1795,8 @@ function getFaceParams() {
     hair_style: hairStyle,
     hair_color: state.hairColor || "#1f1c1a",
     hairline_offset: parseFloat($("hairlineOffset")?.value ?? "0"),
+    recolor_3d_hair: Boolean($("recolor3dHairCheck")?.checked),
+    hair_3d_brightness: parseFloat($("hair3dBrightness")?.value ?? "1.00"),
     remove_tattoos: tattooMode !== "off",
     tattoo_mode: tattooMode,
     body_brightness: parseFloat($("bodyBrightness")?.value ?? "1.00"),
@@ -1973,6 +1984,9 @@ async function generatePreview() {
       $("generatedBodyImg").style.display = "inline-block";
       $("bodyEmpty").style.display = "none";
     }
+    if (data.hair_diffuse !== undefined) {
+      updateHair3dPreview(data.hair_diffuse, Boolean(data.hair_diffuse), state.baseHairCount || (data.hair_diffuse ? 1 : 0));
+    }
     if (data.recommended_skin_tone != null) {
       $("skinToneBadge").textContent = `Auto Skin Tone: ${data.recommended_skin_tone}`;
       $("skinToneSelect").value = String(data.recommended_skin_tone);
@@ -2117,7 +2131,8 @@ function refreshImportSummary() {
 async function runImport() {
   const updatingExisting = Boolean($("targetPidSelect").value);
   const has3d = Boolean(state.mesh3d.hiheadObj || state.mesh3d.lowheadObj);
-  if (!state.frontPhotoDataUrl && !has3d && !updatingExisting) {
+  const recolorHair = Boolean($("recolor3dHairCheck")?.checked);
+  if (!state.frontPhotoDataUrl && !has3d && !recolorHair && !updatingExisting) {
     showToast("Please upload a Front Face photo or a sculpted 3D .OBJ head in Step 1 first (or select an existing player to update)!");
     switchTab("face");
     return;
@@ -2206,6 +2221,7 @@ async function runImport() {
       <strong>✅ Imported into NBA 2K14 Successfully!</strong><br/>
       ${data.iff_path ? `• Cyberface created: <code>${data.iff_path}</code><br/>` : "• Cyberface preserved (updated ratings, tendencies, badges &amp; animations only)<br/>"}
       ${meshLines ? `• Custom 3D Mesh injected: <strong>${meshLines}</strong> (base player's .iff untouched!)<br/>` : ""}
+      ${data.recolored_hair_count > 0 ? `• 3D Hair Texture recolored: <strong>${data.recolored_hair_count} texture(s)</strong> → <code>${escapeHtml(state.hairColor)}</code><br/>` : ""}
       • Roster updated: <code>${data.roster.saved_path}</code> (CRC32: <code>${data.roster.crc32}</code>)<br/>
       • Safety backup: <code>${data.roster.backup_path || "N/A"}</code><br/>
       • Player: <strong>${data.player.name}</strong> (PID ${data.player.pid}, CF #${data.player.cf_id}) → <strong>${data.player.team.label}</strong><br/><br/>
@@ -2248,7 +2264,11 @@ function resetPlayerForm(goToFaceTab = true) {
   if ($("freshNormalMapCheck")) $("freshNormalMapCheck").checked = true;
   if ($("autoStretchUvCheck")) $("autoStretchUvCheck").checked = true;
   if ($("seamlessFixCheck")) $("seamlessFixCheck").checked = true;
+  if ($("recolor3dHairCheck")) $("recolor3dHairCheck").checked = false;
+  if ($("hair3dBrightness")) $("hair3dBrightness").value = "1.00";
+  if ($("valHair3dBrightness")) $("valHair3dBrightness").textContent = "1.00";
   syncFaceToggleStates();
+  syncHairPaintControls();
 
   // Reset alignment & tone sliders
   const sliderDefaults = [
@@ -3671,9 +3691,74 @@ function setupSidebarAndJukeboxListeners() {
 // HAIRSTYLE STUDIO (SCALP HAIR PAINTER + 3D HAIR MESH BASE PICKER)
 // ============================================================================
 
+function updateHair3dPreview(dataUrl, hasHair, hairCount = 0) {
+  const img = $("hair3dPreviewImg");
+  const empty = $("hair3dPreviewEmpty");
+  const status = $("hair3dStatusText");
+  const chk = $("recolor3dHairCheck");
+  const brRow = $("hair3dBrightnessRow");
+  if (img && empty) {
+    if (dataUrl && hasHair) {
+      img.src = dataUrl;
+      img.style.display = "block";
+      empty.style.display = "none";
+    } else {
+      img.src = "";
+      img.style.display = "none";
+      empty.style.display = "block";
+    }
+  }
+  if (chk) {
+    chk.disabled = !hasHair;
+    if (!hasHair) chk.checked = false;
+  }
+  if (brRow) {
+    brRow.style.display = (hasHair && chk?.checked) ? "grid" : "none";
+  }
+  if (status) {
+    if (hasHair) {
+      const n = Math.max(1, Number(hairCount || 1));
+      const recolored = Boolean(chk?.checked);
+      status.innerHTML = recolored
+        ? `<span style="color:#4ade80;">✅ Recoloring ${n} 3D hair texture${n > 1 ? "s" : ""} → <code>${escapeHtml(state.hairColor)}</code></span> (live preview on left; exports into both Blender <code>hair_diffuse.png</code> and your custom <code>pngXXXX.iff</code>!)`
+        : `<span style="color:#93c5fd;">💇 ${n} separate 3D hair texture${n > 1 ? "s" : ""} detected</span> in this base <code>.iff</code>. Click any Hair Color swatch above (or check the box) to dye it!`;
+    } else {
+      status.textContent = "This base player has no separate 3D hair texture (bald or painted-on scalp). Pick a 3D Hair Base below (like Steve Nash, Ricky Rubio, Marc Gasol) or use a painted Scalp Hairstyle above.";
+    }
+  }
+}
+
+async function previewHair3dOnly() {
+  const basePath = $("baseIffSelect")?.value;
+  if (!basePath || !state.baseHasHair3d) return;
+  const recolor = Boolean($("recolor3dHairCheck")?.checked);
+  const brightness = parseFloat($("hair3dBrightness")?.value ?? "1.00");
+  try {
+    const res = await fetch("/api/preview-hair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_iff_path: basePath,
+        hair_color: state.hairColor || "#1f1c1a",
+        recolor_3d_hair: recolor,
+        hair_3d_brightness: brightness,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      state.baseHasHair3d = Boolean(data.has_hair_3d);
+      state.baseHairCount = Number(data.hair_texture_count || 0);
+      updateHair3dPreview(data.hair_diffuse || null, state.baseHasHair3d, state.baseHairCount);
+    }
+  } catch (_) {}
+}
+
 function syncHairPaintControls() {
   const sel = $("hairStyleSelect");
   const paintBox = $("hairPaintControls");
+  const hairlineRow = $("hairlineOffsetRow");
+  const recolorBox = $("recolor3dHairBox");
+  const brRow = $("hair3dBrightnessRow");
   const hint = $("hairStyleHint");
   if (!sel) return;
   const val = sel.value;
@@ -3681,7 +3766,11 @@ function syncHairPaintControls() {
     $("baldModeCheck").checked = (val === "bald");
   }
   const isPainted = val !== "bald" && val !== "keep_base";
-  if (paintBox) paintBox.style.display = isPainted ? "block" : "none";
+  const showControls = isPainted || val === "keep_base" || state.baseHasHair3d;
+  if (paintBox) paintBox.style.display = showControls ? "block" : "none";
+  if (hairlineRow) hairlineRow.style.display = isPainted ? "grid" : "none";
+  if (recolorBox) recolorBox.style.display = (val === "keep_base" || state.baseHasHair3d) ? "block" : "none";
+  if (brRow) brRow.style.display = (state.baseHasHair3d && $("recolor3dHairCheck")?.checked) ? "grid" : "none";
 
   const meta = (state.config?.scalp_hairstyles || []).find((h) => h.id === val);
   if (hint && meta) {
@@ -3754,6 +3843,20 @@ function buildHairstyleStudioUI() {
     });
   }
 
+  const onHairColorChanged = () => {
+    if (state.baseHasHair3d && $("recolor3dHairCheck") && !$("recolor3dHairCheck").checked) {
+      const styleVal = $("hairStyleSelect")?.value || "";
+      if (styleVal === "keep_base" || styleVal === "bald") {
+        $("recolor3dHairCheck").checked = true;
+        syncHairPaintControls();
+      }
+    }
+    if (state.baseHasHair3d && $("recolor3dHairCheck")?.checked) {
+      previewHair3dOnly();
+    }
+    if (state.frontPhotoDataUrl) generatePreview();
+  };
+
   // Hair color swatches + custom color picker
   const swBox = $("hairColorSwatches");
   const colors = state.config?.hair_color_presets || [];
@@ -3770,7 +3873,7 @@ function buildHairstyleStudioUI() {
         swBox.querySelectorAll(".hair-swatch-btn").forEach((b) => b.classList.toggle("active", b === btn));
         const customInput = $("hairCustomColorInput");
         if (customInput) customInput.value = c.hex;
-        if (state.frontPhotoDataUrl) generatePreview();
+        onHairColorChanged();
       });
       swBox.appendChild(btn);
     }
@@ -3783,9 +3886,29 @@ function buildHairstyleStudioUI() {
     customPicker.addEventListener("input", () => {
       state.hairColor = customPicker.value;
       swBox.querySelectorAll(".hair-swatch-btn").forEach((b) => b.classList.remove("active"));
-      if (state.frontPhotoDataUrl) generatePreview();
+      clearTimeout(customPicker._t);
+      customPicker._t = setTimeout(() => onHairColorChanged(), 120);
     });
     swBox.appendChild(customPicker);
+  }
+
+  // 3D Hair recolor toggle & brightness slider
+  const recolorChk = $("recolor3dHairCheck");
+  if (recolorChk) {
+    recolorChk.addEventListener("change", () => {
+      syncHairPaintControls();
+      if (state.baseHasHair3d) previewHair3dOnly();
+    });
+  }
+  const hairBr = $("hair3dBrightness");
+  if (hairBr) {
+    hairBr.addEventListener("input", () => {
+      if ($("valHair3dBrightness")) $("valHair3dBrightness").textContent = parseFloat(hairBr.value).toFixed(2);
+      if (state.baseHasHair3d && $("recolor3dHairCheck")?.checked) {
+        clearTimeout(hairBr._t);
+        hairBr._t = setTimeout(() => previewHair3dOnly(), 120);
+      }
+    });
   }
 
   // Hairline height slider

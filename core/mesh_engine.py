@@ -575,9 +575,10 @@ def export_model_to_obj_and_mtl(
     *,
     mtl_filename: str,
     face_tex_filename: str = "face_diffuse.png",
+    hair_tex_filename: str | None = None,
 ) -> tuple[str, str]:
     """
-    Export a single NBA 2K14 3D head model to standard Wavefront .OBJ + .MTL for Blender 3.x / 4.x.
+    Export a single NBA 2K14 3D head model to standard Wavefront .OBJ + .MTL for Blender 3.x / 4.x / 5.x.
     Exports as ONE unified mesh object so Blender preserves exact vertex indices 100%.
     """
     positions, normals, uvs = read_model_arrays(cf, model)
@@ -641,7 +642,24 @@ def export_model_to_obj_and_mtl(
     ]
     for m in used_mats:
         if m not in ("Face_Skin", "Headband", "Eyes", "Mouth_Teeth"):
-            mtl_lines += ["", f"newmtl {m}", "Kd 0.750 0.750 0.750", f"map_Kd {face_tex_filename}"]
+            if hair_tex_filename:
+                mtl_lines += [
+                    "",
+                    f"newmtl {m}",
+                    "Kd 1.000 1.000 1.000",
+                    "Ks 0.100 0.100 0.100",
+                    "Ns 28.0",
+                    f"map_Kd {hair_tex_filename}",
+                    f"map_d {hair_tex_filename}",
+                ]
+            else:
+                mtl_lines += [
+                    "",
+                    f"newmtl {m}",
+                    "Kd 0.140 0.120 0.110",
+                    "Ks 0.080 0.080 0.080",
+                    "Ns 20.0",
+                ]
 
     return "\n".join(obj_lines) + "\n", "\n".join(mtl_lines) + "\n"
 
@@ -651,9 +669,11 @@ def export_blender_zip(
     base_name: str,
     *,
     custom_face_img: Image.Image | None = None,
+    custom_hair_img: Image.Image | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """
-    Bundle hihead.obj + lowhead.obj + .mtl + face_diffuse.png + README_BLENDER.txt into a .zip.
+    Bundle hihead.obj + lowhead.obj + .mtl + face_diffuse.png (+ hair_diffuse.png if 3D hair exists)
+    + README_BLENDER.txt into a .zip.
     """
     models = parse_iff_models(cf)
     if not models:
@@ -670,6 +690,15 @@ def export_blender_zip(
     face_img.save(face_buf, format="PNG")
     face_png_bytes = face_buf.getvalue()
 
+    hair_img = custom_hair_img if custom_hair_img is not None else cf.extract_role_image("hair_diffuse")
+    hair_png_bytes: bytes | None = None
+    hair_tex_name: str | None = None
+    if hair_img is not None:
+        hair_buf = io.BytesIO()
+        hair_img.convert("RGBA").save(hair_buf, format="PNG")
+        hair_png_bytes = hair_buf.getvalue()
+        hair_tex_name = "hair_diffuse.png"
+
     zip_buf = io.BytesIO()
     exported_files: list[str] = []
     model_meta: list[dict[str, Any]] = []
@@ -677,6 +706,9 @@ def export_blender_zip(
     with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("face_diffuse.png", face_png_bytes)
         exported_files.append("face_diffuse.png")
+        if hair_png_bytes is not None and hair_tex_name is not None:
+            zf.writestr(hair_tex_name, hair_png_bytes)
+            exported_files.append(hair_tex_name)
 
         for m in models:
             if m.role not in ("hihead", "lowhead"):
@@ -684,7 +716,11 @@ def export_blender_zip(
             obj_name = f"{slug}_{m.role}.obj"
             mtl_name = f"{slug}_{m.role}.mtl"
             obj_txt, mtl_txt = export_model_to_obj_and_mtl(
-                cf, m, mtl_filename=mtl_name, face_tex_filename="face_diffuse.png"
+                cf,
+                m,
+                mtl_filename=mtl_name,
+                face_tex_filename="face_diffuse.png",
+                hair_tex_filename=hair_tex_name,
             )
             zf.writestr(obj_name, obj_txt.encode("utf-8"))
             zf.writestr(mtl_name, mtl_txt.encode("utf-8"))

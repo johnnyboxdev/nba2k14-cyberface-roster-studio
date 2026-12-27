@@ -32,6 +32,7 @@ from core.face_pipeline import (
     extract_face_neck_rgb,
     generate_cyberface_textures,
     match_body_texture,
+    recolor_hair_texture,
 )
 from core.iff_engine import CyberfaceIff
 from core.jukebox_engine import JukeboxManager
@@ -415,12 +416,38 @@ class StudioHandler(BaseHTTPRequestHandler):
                 diff = cf.extract_role_image("face_diffuse")
                 norm = cf.extract_role_image("face_normal")
                 bdy = cf.extract_role_image("body_arms")
+                hair = cf.extract_role_image("hair_diffuse")
                 self._send_json({
                     "summary": cf.summary(),
                     "models": summarize_iff_models(cf),
+                    "has_hair_3d": hair is not None,
+                    "hair_texture_count": len(cf.get_hair_textures()),
                     "face_diffuse_rgb": _img_to_data_url(diff.convert("RGB")) if diff else None,
                     "face_normal": _img_to_data_url(norm.convert("RGB")) if norm else None,
                     "body_arms": _img_to_data_url(bdy.convert("RGB")) if bdy else None,
+                    "hair_diffuse": _img_to_data_url(hair.convert("RGBA")) if hair else None,
+                })
+                return
+
+            if parsed.path == "/api/preview-hair":
+                iff_path = Path(body.get("base_iff_path", ""))
+                if not iff_path.exists():
+                    self._send_json({"error": f"Base IFF not found: {iff_path}"}, status=404)
+                    return
+                cf = CyberfaceIff.from_file(iff_path)
+                hair = cf.extract_role_image("hair_diffuse")
+                if hair is None:
+                    self._send_json({"has_hair_3d": False, "hair_diffuse": None})
+                    return
+                if bool(body.get("recolor_3d_hair", False)):
+                    hair = recolor_hair_texture(
+                        hair,
+                        str(body.get("hair_color") or "#1a1715"),
+                        brightness=float(body.get("hair_3d_brightness", 1.0)),
+                    )
+                self._send_json({
+                    "has_hair_3d": True,
+                    "hair_diffuse": _img_to_data_url(hair.convert("RGBA")),
                 })
                 return
 
@@ -431,6 +458,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     return
                 cf = CyberfaceIff.from_file(iff_path)
                 base_label = str(body.get("base_label", iff_path.stem) or iff_path.stem)
+                face_params = body.get("face_params", {}) or {}
                 custom_face_img = None
                 if body.get("use_custom_face_texture") and body.get("front_photo"):
                     front_img = _data_url_to_img(body["front_photo"])
@@ -442,10 +470,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                         base_normal=cf.extract_role_image("face_normal"),
                         base_body=cf.extract_role_image("body_arms"),
                         base_ao=cf.extract_role_image("face_ao"),
-                        params=body.get("face_params", {}),
+                        params=face_params,
                     )
                     custom_face_img = gen.get("face_diffuse")
-                zip_bytes, meta = export_blender_zip(cf, base_label, custom_face_img=custom_face_img)
+                custom_hair_img = None
+                if bool(face_params.get("recolor_3d_hair", False)):
+                    base_hair = cf.extract_role_image("hair_diffuse")
+                    if base_hair is not None:
+                        custom_hair_img = recolor_hair_texture(
+                            base_hair,
+                            str(face_params.get("hair_color") or "#1a1715"),
+                            brightness=float(face_params.get("hair_3d_brightness", 1.0)),
+                        )
+                zip_bytes, meta = export_blender_zip(
+                    cf,
+                    base_label,
+                    custom_face_img=custom_face_img,
+                    custom_hair_img=custom_hair_img,
+                )
                 dl_name = f"{meta['slug']}_blender_3d.zip"
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
@@ -479,7 +521,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 front_img = _data_url_to_img(front_b64)
                 side_img = _data_url_to_img(body["side_photo"]) if body.get("side_photo") else None
 
-                base_diff = base_norm = base_body = base_ao = None
+                base_diff = base_norm = base_body = base_ao = base_hair = None
                 base_iff_path = body.get("base_iff_path", "")
                 if base_iff_path and Path(base_iff_path).exists():
                     cf = CyberfaceIff.from_file(base_iff_path)
@@ -487,6 +529,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     base_norm = cf.extract_role_image("face_normal")
                     base_body = cf.extract_role_image("body_arms")
                     base_ao = cf.extract_role_image("face_ao")
+                    base_hair = cf.extract_role_image("hair_diffuse")
 
                 donor_path = body.get("body_donor_iff_path", "")
                 if donor_path and Path(donor_path).exists():
@@ -495,6 +538,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     if donor_body is not None:
                         base_body = donor_body
 
+                face_params = body.get("face_params", {}) or {}
                 gen = generate_cyberface_textures(
                     front_photo=front_img,
                     side_photo=side_img,
@@ -502,12 +546,21 @@ class StudioHandler(BaseHTTPRequestHandler):
                     base_normal=base_norm,
                     base_body=base_body,
                     base_ao=base_ao,
-                    params=body.get("face_params", {}),
+                    params=face_params,
                 )
+                hair_preview = base_hair
+                if hair_preview is not None and bool(face_params.get("recolor_3d_hair", False)):
+                    hair_preview = recolor_hair_texture(
+                        hair_preview,
+                        str(face_params.get("hair_color") or "#1a1715"),
+                        brightness=float(face_params.get("hair_3d_brightness", 1.0)),
+                    )
                 self._send_json({
                     "preview_rgb": _img_to_data_url(gen["preview_rgb"]),
                     "face_normal": _img_to_data_url(gen["face_normal"].convert("RGB")),
                     "body_arms": _img_to_data_url(gen["body_arms"].convert("RGB")) if gen["body_arms"] else None,
+                    "has_hair_3d": hair_preview is not None,
+                    "hair_diffuse": _img_to_data_url(hair_preview.convert("RGBA")) if hair_preview else None,
                     "recommended_skin_tone": gen["recommended_skin_tone"],
                     "skin_rgb": gen["skin_rgb"],
                 })
@@ -602,9 +655,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                     return
 
                 gen: dict[str, Any] = {"recommended_skin_tone": 4}
+                face_params = body.get("face_params", {}) or {}
+                recolor_3d_hair = bool(face_params.get("recolor_3d_hair", False))
                 mesh_3d_res: dict[str, Any] | None = None
+                recolored_hair_count = 0
                 wrote_iff = False
-                if front_b64 or has_mesh_3d:
+                if front_b64 or has_mesh_3d or recolor_3d_hair:
                     if not base_iff_path.exists():
                         self._send_json({"error": f"Base cyberface .iff not found: {base_iff_path}"}, status=400)
                         return
@@ -642,12 +698,20 @@ class StudioHandler(BaseHTTPRequestHandler):
                             base_normal=cf.extract_role_image("face_normal"),
                             base_body=base_body_img,
                             base_ao=cf.extract_role_image("face_ao"),
-                            params=body.get("face_params", {}),
+                            params=face_params,
                         )
                         cf.replace_role_image("face_diffuse", gen["face_diffuse"])
                         cf.replace_role_image("face_normal", gen["face_normal"])
                         if gen["body_arms"] is not None:
                             cf.replace_role_image("body_arms", gen["body_arms"])
+
+                    if recolor_3d_hair:
+                        h_hex = str(face_params.get("hair_color") or "#1a1715")
+                        h_br = float(face_params.get("hair_3d_brightness", 1.0))
+                        for ht in cf.get_hair_textures():
+                            recolored = recolor_hair_texture(cf.extract_texture(ht), h_hex, brightness=h_br)
+                            cf.replace_texture(ht, recolored)
+                            recolored_hair_count += 1
 
                     if has_mesh_3d:
                         mesh_3d_res = inject_meshes_into_iff(
@@ -722,6 +786,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "iff_path": str(out_iff_path) if wrote_iff else None,
                     "iff_size": out_iff_path.stat().st_size if (wrote_iff and out_iff_path.exists()) else 0,
                     "mesh_3d": mesh_3d_res,
+                    "recolored_hair_count": recolored_hair_count,
                     "player": upsert_res,
                     "roster": save_res,
                     "next_steps": [
