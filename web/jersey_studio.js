@@ -8,6 +8,7 @@
     { key: "chest_logo", label: "Chest Logo / Custom Script", panel: "front", defaultVis: false, defaultSrc: "custom", uvScale: 0.56, maxW: 112, maxH: 64, baseX: 152, baseY: 162 },
     { key: "left_shoulder", label: "Left Shoulder Sponsor", panel: "front", defaultVis: true, defaultSrc: "team", uvScale: 0.56, maxW: 36, maxH: 36, baseX: 98, baseY: 118 },
     { key: "right_shoulder", label: "Right Shoulder Sponsor", panel: "front", defaultVis: false, defaultSrc: "custom", uvScale: 0.56, maxW: 36, maxH: 36, baseX: 206, baseY: 118 },
+    { key: "lower_chest", label: "Lower-Front Sponsor (e.g. Smart)", panel: "front", defaultVis: false, defaultSrc: "custom", uvScale: 0.56, maxW: 78, maxH: 34, baseX: 152, baseY: 300 },
     { key: "back_neck", label: "Back-of-Neck Flag / Crest", panel: "back", defaultVis: true, defaultSrc: "team", uvScale: 0.54, maxW: 32, maxH: 26, baseX: 406, baseY: 84 },
     { key: "shorts_left", label: "Shorts Left Leg Logo", panel: "shorts", defaultVis: true, defaultSrc: "team", uvScale: 0.55, maxW: 38, maxH: 38, baseX: 572, baseY: 312 },
     { key: "shorts_right", label: "Shorts Right Leg Logo", panel: "shorts", defaultVis: true, defaultSrc: "team", uvScale: 0.55, maxW: 38, maxH: 38, baseX: 698, baseY: 312 },
@@ -362,13 +363,18 @@
     pro.activeTemplateId = tpl.id;
     const keepHomePatches = getSlotDesign("home").patches;
     const keepAwayPatches = getSlotDesign("away").patches;
+    const keepAltPatches = getSlotDesign("alt").patches;
     state.jerseys.home = normalizeSlot(Object.assign({}, tpl.home, { patches: JSON.parse(JSON.stringify(keepHomePatches)) }), false);
     state.jerseys.away = normalizeSlot(Object.assign({}, tpl.away, { patches: JSON.parse(JSON.stringify(keepAwayPatches)) }), true);
-    state.jerseys.alt = normalizeSlot(Object.assign({}, tpl.away, {
-      base: tpl.away.accent || "#111318",
-      accent: tpl.away.base || "#c8102e",
-      patches: JSON.parse(JSON.stringify(keepAwayPatches)),
-    }), true);
+    if (tpl.alt) {
+      state.jerseys.alt = normalizeSlot(Object.assign({}, tpl.alt, { patches: JSON.parse(JSON.stringify(keepAltPatches)) }), true);
+    } else {
+      state.jerseys.alt = normalizeSlot(Object.assign({}, tpl.away, {
+        base: tpl.away.accent || "#111318",
+        accent: tpl.away.base || "#c8102e",
+        patches: JSON.parse(JSON.stringify(keepAltPatches)),
+      }), true);
+    }
     renderTemplateChips();
     loadControlsToUI();
     draw2d();
@@ -631,6 +637,20 @@
         ctx.fillStyle = j.trim2 || j.trim;
         ctx.beginPath(); ctx.moveTo(edge, topY + 205); ctx.lineTo(inner, topY + 250); ctx.lineTo(inner, topY + 280); ctx.lineTo(edge, topY + 235); ctx.closePath(); ctx.fill();
       }
+    } else if (j.pattern === "gilas_flag") {
+      // Subtle vertical Philippine flag side edge peeking cleanly on Front & Back flanks
+      for (const dir of [-1, 1]) {
+        const edgeX = dir < 0 ? cx - 104 : cx + 92;
+        ctx.fillStyle = isBack ? (j.trim || "#dc0a14") : (j.accent || "#0022b8");
+        ctx.fillRect(edgeX, topY + 126, 12, 165);
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.moveTo(edgeX, topY + 100);
+        ctx.lineTo(edgeX + 12, topY + 100);
+        ctx.lineTo(edgeX + (dir < 0 ? 12 : 0), topY + 132);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else if (j.pattern === "gilas_rays") {
       drawSunburst2d(ctx, cx, topY + 292, 240, 8, blendHex(j.base, j.trim2 || "#fcd116", 0.25));
       for (const dir of [-1, 1]) {
@@ -702,7 +722,7 @@
     ctx.fillRect(cx - 106, topY, 212, 290);
     ctx.restore();
 
-    // Collar & Armhole piping (Single, Double, Triple Shohoku Stripe, Wishbone)
+    // Collar & Armhole piping (Self-Color, Single, Double, Triple Shohoku Stripe, Wishbone)
     ctx.save();
     drawPath();
     ctx.strokeStyle = "rgba(0,0,0,0.45)";
@@ -710,7 +730,10 @@
     ctx.stroke();
 
     const strokeRib = (pathFn) => {
-      if (j.collar_style === "triple_stripe") {
+      if (j.collar_style === "match_base") {
+        ctx.strokeStyle = blendHex(j.base, "#000000", 0.14); ctx.lineWidth = 6; pathFn(); ctx.stroke();
+        ctx.strokeStyle = j.base; ctx.lineWidth = 3.8; pathFn(); ctx.stroke();
+      } else if (j.collar_style === "triple_stripe") {
         ctx.strokeStyle = j.trim; ctx.lineWidth = 10; pathFn(); ctx.stroke();
         ctx.strokeStyle = j.trim2 || j.accent; ctx.lineWidth = 4.2; pathFn(); ctx.stroke();
       } else if (j.collar_style === "double_stripe" || j.collar_style === "wishbone") {
@@ -777,7 +800,13 @@
     }
 
     // Side leg styles
-    if (j.shorts_style === "diamond_cut") {
+    if (j.shorts_style === "gilas_flag") {
+      // Split Royal Blue + Crimson Red vertical stripes running to the bottom hem!
+      ctx.fillStyle = j.accent || "#0022b8"; ctx.fillRect(cx - 96, topY + 16, 11, 148);
+      ctx.fillStyle = j.trim || "#dc0a14"; ctx.fillRect(cx - 85, topY + 16, 11, 148);
+      ctx.fillStyle = j.trim || "#dc0a14"; ctx.fillRect(cx + 74, topY + 16, 11, 148);
+      ctx.fillStyle = j.accent || "#0022b8"; ctx.fillRect(cx + 85, topY + 16, 11, 148);
+    } else if (j.shorts_style === "diamond_cut") {
       for (const dir of [-1, 1]) {
         const sx = cx + dir * 74;
         ctx.fillStyle = j.accent;
@@ -813,7 +842,17 @@
     }
 
     // Waistband & Hem trim
-    if (j.collar_style === "triple_stripe") {
+    if (j.shorts_style === "gilas_flag" || j.collar_style === "match_base") {
+      ctx.fillStyle = blendHex(j.base, "#000000", 0.05); ctx.fillRect(cx - 100, topY, 200, 16);
+      ctx.fillStyle = "rgba(0,0,0,0.16)"; ctx.fillRect(cx - 100, topY + 15, 200, 1.5);
+      if (j.shorts_style === "gilas_flag") {
+        ctx.fillStyle = j.text;
+        ctx.font = '800 10px "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("PHI", cx, topY + 8);
+      }
+    } else if (j.collar_style === "triple_stripe") {
       ctx.fillStyle = j.trim; ctx.fillRect(cx - 100, topY, 200, 18);
       ctx.fillStyle = j.trim2 || j.accent; ctx.fillRect(cx - 100, topY + 6, 200, 6);
       ctx.fillStyle = j.trim; ctx.fillRect(cx - 100, topY + 148, 200, 14);
@@ -951,31 +990,79 @@
       }
     }
 
-    // Subtle color swatch legend in top-right corner above shorts
+    // Subtle color swatch legend (plus live Side-View PH Flag preview when gilas_flag is active!)
     ctx.save();
     ctx.fillStyle = "rgba(15,23,42,0.72)";
     ctx.strokeStyle = "rgba(148,163,184,0.22)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(542, 46, 186, 120, 10);
+    ctx.roundRect(542, 46, 186, 124, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = '700 12px "Segoe UI", sans-serif';
-    ctx.textAlign = "left";
-    ctx.fillText("UNIFORM SPEC", 556, 68);
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = '600 11px "Segoe UI", sans-serif';
-    ctx.fillText(`Pattern: ${j.pattern.replace(/_/g, " ")}`, 556, 88);
-    ctx.fillText(`Collar: ${j.collar_style.replace(/_/g, " ")}`, 556, 105);
-    ctx.fillText(`Shorts: ${j.shorts_style.replace(/_/g, " ")}`, 556, 122);
-    const swatches = [j.base, j.base2 || j.base, j.accent, j.trim, j.trim2 || j.accent];
-    swatches.forEach((c, idx) => {
-      ctx.fillStyle = c;
-      ctx.fillRect(556 + idx * 31, 134, 24, 18);
-      ctx.strokeStyle = "rgba(255,255,255,0.35)";
-      ctx.strokeRect(556 + idx * 31, 134, 24, 18);
-    });
+
+    if (j.pattern === "gilas_flag") {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = '700 11px "Segoe UI", sans-serif';
+      ctx.textAlign = "left";
+      ctx.fillText("SIDE FLAG PANEL", 554, 65);
+      // Mini side-profile silhouette with the vertical PH flag under the armhole!
+      const fx = 668, fy = 54, fw = 44, fh = 108;
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(fx, fy, fw, fh, 5); ctx.clip();
+      ctx.fillStyle = j.accent || "#0022b8"; ctx.fillRect(fx, fy, fw / 2, fh);
+      ctx.fillStyle = j.trim || "#dc0a14"; ctx.fillRect(fx + fw / 2, fy, fw / 2, fh);
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx + fw, fy); ctx.lineTo(fx + fw / 2, fy + 40); ctx.closePath(); ctx.fill();
+      // 8-ray golden sun
+      const scx = fx + fw / 2, scy = fy + 15;
+      ctx.fillStyle = j.trim2 || "#fcd116";
+      for (let r = 0; r < 8; r++) {
+        const a = (r * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(scx + Math.cos(a) * 11, scy + Math.sin(a) * 11);
+        ctx.lineTo(scx + Math.cos(a + Math.PI / 2) * 1.8, scy + Math.sin(a + Math.PI / 2) * 1.8);
+        ctx.lineTo(scx - Math.cos(a + Math.PI / 2) * 1.8, scy - Math.sin(a + Math.PI / 2) * 1.8);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(scx, scy, 4.5, 0, Math.PI * 2); ctx.fill();
+      // 3 corner stars
+      for (const [sx, sy] of [[fx + 7, fy + 6], [fx + fw - 7, fy + 6], [scx, fy + 31]]) {
+        ctx.beginPath(); ctx.arc(sx, sy, 2.0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      ctx.strokeStyle = "rgba(255,255,255,0.3)";
+      ctx.strokeRect(fx, fy, fw, fh);
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = '600 10.5px "Segoe UI", sans-serif';
+      ctx.fillText("Home: White", 554, 86);
+      ctx.fillText("Away: Royal Blue", 554, 102);
+      ctx.fillText("Alt: Crimson Red", 554, 118);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillText("Spin 3D to inspect!", 554, 138);
+      const sw = [j.base, j.accent, j.trim, j.trim2 || "#fcd116"];
+      sw.forEach((c, idx) => {
+        ctx.fillStyle = c; ctx.fillRect(554 + idx * 26, 146, 20, 14);
+        ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.strokeRect(554 + idx * 26, 146, 20, 14);
+      });
+    } else {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = '700 12px "Segoe UI", sans-serif';
+      ctx.textAlign = "left";
+      ctx.fillText("UNIFORM SPEC", 556, 68);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = '600 11px "Segoe UI", sans-serif';
+      ctx.fillText(`Pattern: ${j.pattern.replace(/_/g, " ")}`, 556, 88);
+      ctx.fillText(`Collar: ${j.collar_style.replace(/_/g, " ")}`, 556, 105);
+      ctx.fillText(`Shorts: ${j.shorts_style.replace(/_/g, " ")}`, 556, 122);
+      const swatches = [j.base, j.base2 || j.base, j.accent, j.trim, j.trim2 || j.accent];
+      swatches.forEach((c, idx) => {
+        ctx.fillStyle = c;
+        ctx.fillRect(556 + idx * 31, 134, 24, 18);
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.strokeRect(556 + idx * 31, 134, 24, 18);
+      });
+    }
     ctx.restore();
   }
 

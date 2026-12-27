@@ -402,53 +402,78 @@ JERSEY_TEMPLATES: list[dict[str, Any]] = [
         "id": "gilas",
         "name": "Gilas Pilipinas",
         "tag": "National Team",
-        "desc": "Royal blue & white national team uniform with rising Philippine sunburst rays, gold & crimson trim, and arched PILIPINAS.",
+        "desc": "Authentic Gilas Pilipinas White Home, Royal Blue Away & Red Alternate with vertical Philippine flag side panels running down the jersey & shorts, PHI waistband badge, and clean PILIPINAS chest script.",
         "home": {
-            "base": "#ffffff",
-            "base2": "#eff6ff",
-            "accent": "#0038a8",
-            "trim": "#ce1126",
+            "base": "#f8fafc",
+            "base2": "#edf2f7",
+            "accent": "#0022b8",
+            "trim": "#dc0a14",
             "trim2": "#fcd116",
-            "text": "#0038a8",
-            "outline1": "#fcd116",
-            "outline2": "#ce1126",
-            "pattern": "gilas_rays",
-            "collar_style": "triple_stripe",
-            "shorts_style": "gilas_rays",
+            "text": "#0022b8",
+            "outline1": "#0022b8",
+            "outline2": "#ffffff",
+            "pattern": "gilas_flag",
+            "collar_style": "match_base",
+            "shorts_style": "gilas_flag",
             "wordmark": "PILIPINAS",
-            "wordmark_style": "arched",
-            "wordmark_font": "athletic_block",
-            "wordmark_size": 1.0,
-            "wordmark_y": -2,
-            "wordmark_outline": "double",
-            "back_text": "PUSO",
-            "show_back_text": True,
-            "fabric_mesh": 7,
+            "wordmark_style": "straight",
+            "wordmark_font": "bold_sans",
+            "wordmark_size": 1.02,
+            "wordmark_y": -10,
+            "wordmark_outline": "none",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 6,
             "fresh_normal": True,
             "number": "24",
             "preview_name": "RAMOS",
         },
         "away": {
-            "base": "#0038a8",
-            "base2": "#001f66",
-            "accent": "#ce1126",
-            "trim": "#fcd116",
-            "trim2": "#ffffff",
-            "text": "#ffffff",
-            "outline1": "#fcd116",
-            "outline2": "#001f66",
-            "pattern": "gilas_rays",
-            "collar_style": "triple_stripe",
-            "shorts_style": "gilas_rays",
+            "base": "#0022b8",
+            "base2": "#00188c",
+            "accent": "#0022b8",
+            "trim": "#dc0a14",
+            "trim2": "#fcd116",
+            "text": "#ffd100",
+            "outline1": "#00188c",
+            "outline2": "#ffd100",
+            "pattern": "gilas_flag",
+            "collar_style": "match_base",
+            "shorts_style": "gilas_flag",
             "wordmark": "PILIPINAS",
-            "wordmark_style": "arched",
-            "wordmark_font": "athletic_block",
-            "wordmark_size": 1.0,
-            "wordmark_y": -2,
-            "wordmark_outline": "double",
-            "back_text": "PUSO",
-            "show_back_text": True,
-            "fabric_mesh": 7,
+            "wordmark_style": "straight",
+            "wordmark_font": "bold_sans",
+            "wordmark_size": 1.02,
+            "wordmark_y": -10,
+            "wordmark_outline": "none",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 6,
+            "fresh_normal": True,
+            "number": "24",
+            "preview_name": "RAMOS",
+        },
+        "alt": {
+            "base": "#dc0a14",
+            "base2": "#b00710",
+            "accent": "#0022b8",
+            "trim": "#dc0a14",
+            "trim2": "#fcd116",
+            "text": "#ffffff",
+            "outline1": "#b00710",
+            "outline2": "#ffffff",
+            "pattern": "gilas_flag",
+            "collar_style": "match_base",
+            "shorts_style": "gilas_flag",
+            "wordmark": "PILIPINAS",
+            "wordmark_style": "straight",
+            "wordmark_font": "bold_sans",
+            "wordmark_size": 1.02,
+            "wordmark_y": -10,
+            "wordmark_outline": "none",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 6,
             "fresh_normal": True,
             "number": "24",
             "preview_name": "RAMOS",
@@ -573,6 +598,7 @@ DEFAULT_PATCH_ANCHORS: dict[str, dict[str, Any]] = {
     "chest_logo": {"target": "top", "cx": 176, "cy": 168, "max_w": 196, "max_h": 112},
     "left_shoulder": {"target": "top", "cx": 74, "cy": 112, "max_w": 64, "max_h": 64},
     "right_shoulder": {"target": "top", "cx": 278, "cy": 112, "max_w": 64, "max_h": 64},
+    "lower_chest": {"target": "top", "cx": 176, "cy": 442, "max_w": 138, "max_h": 58},
     "back_neck": {"target": "top", "cx": 680, "cy": 54, "max_w": 56, "max_h": 44},
     "shorts_left": {"target": "shorts", "cx": 367, "cy": 324, "max_w": 84, "max_h": 84},
     "shorts_right": {"target": "shorts", "cx": 795, "cy": 324, "max_w": 84, "max_h": 84},
@@ -731,6 +757,71 @@ def _draw_sunburst_rays(
         draw.polygon([(cx, cy), p1, p2], fill=color)
 
 
+def _draw_ph_flag_side_panel(
+    draw: ImageDraw.ImageDraw,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    *,
+    blue_rgb: tuple[int, int, int] = (0, 34, 184),
+    red_rgb: tuple[int, int, int] = (220, 10, 20),
+    gold_rgb: tuple[int, int, int] = (252, 209, 22),
+    fabric_a: int = 164,
+    trim_a: int = 192,
+    flip_lr: bool = False,
+) -> None:
+    """
+    Draw the iconic vertical Gilas Pilipinas Philippine flag side panel right under the armhole:
+    - Split Royal Blue + Crimson Red vertical stripes running straight down to the hem
+    - Crisp white equilateral triangle at the top under the armhole
+    - Golden 8-ray Philippine sun + 3 corner stars inside the white triangle!
+    """
+    cx = (x0 + x1) // 2
+    pw = x1 - x0
+    tri_h = int(round(pw * 0.92))
+    left_c = red_rgb if flip_lr else blue_rgb
+    right_c = blue_rgb if flip_lr else red_rgb
+
+    # Vertical split blue + red stripes from top to bottom hem
+    draw.rectangle((x0, y0, cx, y1), fill=(*left_c, fabric_a))
+    draw.rectangle((cx, y0, x1, y1), fill=(*right_c, fabric_a))
+
+    # Crisp white top triangle under the armhole
+    tri_pts = [(x0, y0), (x1, y0), (cx, y0 + tri_h)]
+    draw.polygon(tri_pts, fill=(252, 253, 255, trim_a))
+
+    # Golden 8-ray Philippine sun centered in the white triangle
+    sun_cx = cx
+    sun_cy = y0 + int(round(tri_h * 0.36))
+    sun_r = max(5, int(round(pw * 0.11)))
+    ray_outer = max(10, int(round(pw * 0.25)))
+    for i in range(8):
+        ang = math.radians(i * 45.0)
+        perp = ang + math.pi / 2.0
+        rw = max(1.5, pw * 0.032)
+        p_tip = (sun_cx + math.cos(ang) * ray_outer, sun_cy + math.sin(ang) * ray_outer)
+        p_l = (sun_cx + math.cos(perp) * rw, sun_cy + math.sin(perp) * rw)
+        p_r = (sun_cx - math.cos(perp) * rw, sun_cy - math.sin(perp) * rw)
+        draw.polygon([p_tip, p_l, p_r], fill=(*gold_rgb, trim_a))
+    draw.ellipse((sun_cx - sun_r, sun_cy - sun_r, sun_cx + sun_r, sun_cy + sun_r), fill=(*gold_rgb, trim_a))
+
+    # Three tiny golden 5-point stars at the three triangle corners
+    star_r = max(2.5, pw * 0.055)
+    star_pos = [
+        (x0 + pw * 0.17, y0 + tri_h * 0.14),
+        (x1 - pw * 0.17, y0 + tri_h * 0.14),
+        (cx, y0 + tri_h * 0.77),
+    ]
+    for sx, sy in star_pos:
+        pts = []
+        for k in range(10):
+            a = math.radians(-90 + k * 36)
+            rr = star_r if (k % 2 == 0) else (star_r * 0.44)
+            pts.append((sx + math.cos(a) * rr, sy + math.sin(a) * rr))
+        draw.polygon(pts, fill=(*gold_rgb, trim_a))
+
+
 def _draw_collar_and_armholes(
     jd: ImageDraw.ImageDraw,
     collar_style: str,
@@ -738,12 +829,17 @@ def _draw_collar_and_armholes(
     trim2: tuple[int, int, int],
     accent: tuple[int, int, int],
     trim_a: int = 192,
+    base_rgb: tuple[int, int, int] = (248, 250, 252),
 ) -> None:
     """Draw collar & armhole ribbing along NBA 2K14's verified uh070/ua070 top strip (y=0..26)."""
     # Regions: front/back collar (x=46..296 & 580..780), left/right armholes (x=330..528 & 820..1024)
     bands = [(46, 296, 24), (330, 528, 22), (820, 1024, 22)]
     for x0, x1, h_band in bands:
-        if collar_style == "triple_stripe":
+        if collar_style == "match_base":
+            # Clean self-colored Gilas / modern Nike knit collar matching jersey body
+            rib = _blend_color(base_rgb, (0, 0, 0), 0.04)
+            jd.rectangle((x0, 0, x1, h_band - 2), fill=(*rib, trim_a))
+        elif collar_style == "triple_stripe":
             # Authentic Shohoku / 90s Bulls 3-band knit rib: trim1 | trim2 | trim1
             b1 = max(4, h_band // 3)
             b2 = max(4, (h_band * 2) // 3)
@@ -1065,6 +1161,18 @@ def render_jersey_uv_textures(
             # Subtle diagonal chest speed accent lines (keeps number zone clean!)
             jd.polygon([(0, 395), (96, 458), (96, 488), (0, 425)], fill=(*accent_rgb, FABRIC_A))
             jd.polygon([(355, 395), (259, 458), (259, 488), (355, 425)], fill=(*accent_rgb, FABRIC_A))
+        elif pattern == "gilas_flag":
+            # Authentic Gilas Pilipinas: clean solid torso + vertical Philippine Flag side panels under armholes!
+            _draw_ph_flag_side_panel(
+                jd, 358, 272, 452, H,
+                blue_rgb=accent_rgb, red_rgb=trim_rgb, gold_rgb=trim2_rgb,
+                fabric_a=FABRIC_A, trim_a=TRIM_A, flip_lr=False,
+            )
+            _draw_ph_flag_side_panel(
+                jd, 908, 272, 1002, H,
+                blue_rgb=accent_rgb, red_rgb=trim_rgb, gold_rgb=trim2_rgb,
+                fabric_a=FABRIC_A, trim_a=TRIM_A, flip_lr=True,
+            )
         elif pattern == "gilas_rays":
             # Rising 8-ray Philippine sunburst across lower chest & lower back + speed side stripes
             ray_c = _blend_color(base_rgb, trim2_rgb, 0.24)
@@ -1112,7 +1220,7 @@ def render_jersey_uv_textures(
                 jd.rectangle((sx + 77, 282, sx + 84, H), fill=(*trim_rgb, TRIM_A))
 
         # Collar & Armhole Ribbing
-        _draw_collar_and_armholes(jd, collar_style, trim_rgb, trim2_rgb, accent_rgb, trim_a=TRIM_A)
+        _draw_collar_and_armholes(jd, collar_style, trim_rgb, trim2_rgb, accent_rgb, trim_a=TRIM_A, base_rgb=base_rgb)
 
         # Realistic micromesh fabric grain
         j_img = _apply_pro_micromesh(j_img, strength=fabric_mesh)
@@ -1173,7 +1281,12 @@ def render_jersey_uv_textures(
                 sd.rectangle((x, 32, x + 2, 480), fill=(*accent_rgb, FABRIC_A))
 
         # Waistband (y=0..34) & Bottom Hem Trim (y=478..512)
-        if collar_style == "triple_stripe":
+        if shorts_style == "gilas_flag" or collar_style == "match_base":
+            # Clean self-colored Gilas waistband & hem with subtle stitch seam
+            wb = _blend_color(base_rgb, (0, 0, 0), 0.04)
+            sd.rectangle((0, 0, W, 32), fill=(*wb, TRIM_A))
+            sd.rectangle((0, 32, W, 34), fill=(*_blend_color(base_rgb, (0, 0, 0), 0.14), TRIM_A))
+        elif collar_style == "triple_stripe":
             sd.rectangle((0, 0, W, 11), fill=(*trim_rgb, TRIM_A))
             sd.rectangle((0, 11, W, 22), fill=(*trim2_rgb, TRIM_A))
             sd.rectangle((0, 22, W, 34), fill=(*trim_rgb, TRIM_A))
@@ -1187,7 +1300,18 @@ def render_jersey_uv_textures(
             sd.rectangle((0, 476, W, 484), fill=(*accent_rgb, TRIM_A))
 
         # Side leg inserts (x=326..408 & x=754..836)
-        if shorts_style == "diamond_cut":
+        if shorts_style == "gilas_flag":
+            # Authentic Gilas split Royal Blue + Crimson Red vertical stripes running seamlessly to the hem!
+            for idx_s, sx in enumerate((326, 754)):
+                mid_s = sx + 41
+                lc = trim_rgb if idx_s == 1 else accent_rgb
+                rc = accent_rgb if idx_s == 1 else trim_rgb
+                sd.rectangle((sx, 34, mid_s, H), fill=(*lc, FABRIC_A))
+                sd.rectangle((mid_s, 34, sx + 82, H), fill=(*rc, FABRIC_A))
+            # Crisp "PHI" front-center waistband mark (matches uh070.iff front waist center x=580)
+            phi_font = _load_jersey_font(20, "bold_sans")
+            sd.text((580, 17), "PHI", font=phi_font, fill=(*text_rgb, PATCH_A), anchor="mm")
+        elif shorts_style == "diamond_cut":
             # Authentic 90s Bulls / Shohoku angled diamond side panel
             for sx in (324, 752):
                 cx_s = sx + 43
