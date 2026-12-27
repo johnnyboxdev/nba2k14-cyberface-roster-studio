@@ -1790,6 +1790,34 @@ class RosterFile:
             "team": team_info,
         }
 
+    def update_player_build(
+        self,
+        pid: int,
+        *,
+        height_cm: float | None = None,
+        weight_lbs: float | None = None,
+        body_type: int | None = None,
+        muscle_tone: int | None = None,
+        skin_tone: int | None = None,
+    ) -> dict[str, Any]:
+        """Safely update an existing player's physical build fields in .ROS without touching DNA/stats."""
+        if not (0 <= pid < NUM_PLAYERS):
+            raise ValueError(f"Invalid player ID {pid}.")
+        cur = self._player_base(pid)
+        if height_cm is not None:
+            h_clamped = max(145.0, min(236.0, float(height_cm)))
+            self.bb.write_bytes(cur - 16 * 8, struct.pack(">f", h_clamped))
+        if weight_lbs is not None:
+            w_clamped = max(100.0, min(380.0, float(weight_lbs)))
+            self.bb.write_bytes(cur - 12 * 8, struct.pack(">f", w_clamped))
+        if body_type is not None:
+            self.bb.write_bits(cur + 121 * 8 + 4, 2, max(0, min(3, int(body_type))))
+        if muscle_tone is not None:
+            self.bb.write_bits(cur + 121 * 8 + 6, 1, max(0, min(1, int(muscle_tone))))
+        if skin_tone is not None:
+            self.bb.write_bits(cur + 121 * 8 + 7, 3, max(0, min(5, int(skin_tone))))
+        return self.read_player(pid)
+
     def update_crc32(self) -> int:
         crc = binascii.crc32(self.buf[4:]) & 0xFFFFFFFF
         struct.pack_into(">I", self.buf, 0, crc)

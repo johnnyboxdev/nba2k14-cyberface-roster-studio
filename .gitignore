@@ -15,4 +15,7 @@ tools/
 *.xwma
 *.xwm
 *.bak
+body_profiles/
+global_report.txt
+inspect_global.py
 

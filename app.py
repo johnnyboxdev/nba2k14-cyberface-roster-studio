@@ -55,6 +55,24 @@ from core.ros_engine import (
     TENDENCY_PRESETS,
     RosterFile,
 )
+from core.body_engine import (
+    BODY_SCULPT_PRESETS,
+    BODY_UV_ZONES,
+    NECK_UV_ZONES,
+    TATTOO_FLASH_PRESETS,
+    GlobalProfileManager,
+    _b64_to_img,
+    _img_to_b64,
+    _parse_hex_rgb,
+    apply_sculpt_to_global_iff,
+    export_global_body_obj_zip,
+    extract_global_body_preview,
+    inspect_global_bodies,
+    inspect_player_body,
+    render_flash_artwork,
+    render_player_body_textures,
+    save_player_body_to_iff,
+)
 from core.team_art_engine import (
     JERSEY_TEMPLATES,
     extract_current_team_logo,
@@ -68,6 +86,7 @@ APP_ROOT = Path(__file__).resolve().parent
 WEB_DIR = APP_ROOT / "web"
 EXPORTS_DIR = APP_ROOT / "exports"
 JUKEBOX = JukeboxManager(APP_ROOT)
+BODY_PROFILES = GlobalProfileManager(APP_ROOT)
 
 RECOMMENDED_BASES = [
     {"id": "0839", "file": "png0839.iff", "name": "Tony Parker", "note": "Sharp jaw, lean nose, clean shaved dome (Best Derek Ramsay shape)"},
@@ -339,6 +358,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._serve_file(WEB_DIR / "app.js", "application/javascript; charset=utf-8")
         elif parsed.path == "/jersey_studio.js":
             self._serve_file(WEB_DIR / "jersey_studio.js", "application/javascript; charset=utf-8")
+        elif parsed.path == "/body_creator.js":
+            self._serve_file(WEB_DIR / "body_creator.js", "application/javascript; charset=utf-8")
         elif parsed.path == "/api/config":
             self._send_json({
                 "defaults": _default_paths(),
@@ -363,7 +384,41 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
+                "tattoo_flash_presets": TATTOO_FLASH_PRESETS,
+                "body_sculpt_presets": BODY_SCULPT_PRESETS,
+                "body_uv_zones": BODY_UV_ZONES,
+                "neck_uv_zones": NECK_UV_ZONES,
             })
+        elif parsed.path == "/api/body/flash":
+            qs = parse_qs(parsed.query)
+            flash_id = (qs.get("id") or ["ph_sun"])[0]
+            color_hex = (qs.get("color") or ["#141c24"])[0]
+            img = render_flash_artwork(flash_id, size=192, ink_rgb=_parse_hex_rgb(color_hex))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            data = buf.getvalue()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+        elif parsed.path == "/api/body/global-export-obj":
+            qs = parse_qs(parsed.query)
+            game_dir = Path((qs.get("game_dir") or [""])[0])
+            model_hash = (qs.get("hash") or [""])[0]
+            try:
+                fname, zbytes = export_global_body_obj_zip(game_dir, model_hash)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(zbytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(zbytes)
         elif parsed.path == "/api/jersey/uv-template":
             zbytes = generate_jersey_uv_template_zip()
             self.send_response(HTTPStatus.OK)
@@ -1298,6 +1353,226 @@ class StudioHandler(BaseHTTPRequestHandler):
                 res = JUKEBOX.scan_jukebox(Path(game_dir_str)) if game_dir_str else {"tools": tools}
                 res["patch_note"] = "Downloaded & installed WMAEncodeRS.exe (xWMA encoder ready)!"
                 self._send_json(res)
+                return
+
+            # ------------------------------------------------------------------
+            # BODY CREATOR (Existing Players Tattoo/Albedo + .ROS Build + global.iff 3D Body)
+            # ------------------------------------------------------------------
+            if parsed.path == "/api/body/inspect-player":
+                game_dir = Path(body.get("game_dir", ""))
+                ros_path = Path(body.get("ros_path", ""))
+                pid = int(body.get("pid", -1))
+                if not ros_path.is_file():
+                    self._send_json({"error": f".ROS file not found: {ros_path}"}, status=400)
+                    return
+                ros = RosterFile.from_file(ros_path)
+                player = ros.read_player(pid)
+                cf_id = int(player.get("cf_id", 0))
+                is_custom = pid >= 1200 or cf_id >= 9000
+                body_info: dict[str, Any] = {"has_iff": False, "iff_file": f"png{cf_id:04d}.iff"}
+                if cf_id > 0 and game_dir.is_dir():
+                    try:
+                        body_info = inspect_player_body(game_dir, cf_id)
+                        body_info["has_iff"] = True
+                    except Exception as exc:
+                        body_info["error"] = str(exc)
+                self._send_json({
+                    "player": player,
+                    "is_custom": is_custom,
+                    "body": body_info,
+                })
+                return
+
+            if parsed.path == "/api/body/render-preview":
+                game_dir = Path(body.get("game_dir", ""))
+                cf_id = int(body.get("cf_id", 0))
+                donor_cf_id = body.get("donor_cf_id")
+                custom_body_b64 = str(body.get("custom_body_b64") or "")
+                albedo_cfg = body.get("albedo_cfg") or {}
+                tattoo_layers = body.get("tattoo_layers") or []
+
+                iff_path = game_dir / f"png{cf_id:04d}.iff"
+                if not iff_path.is_file() and not custom_body_b64:
+                    self._send_json({"error": f"png{cf_id:04d}.iff not found in {game_dir}"}, status=400)
+                    return
+
+                cf = CyberfaceIff.from_file(iff_path) if iff_path.is_file() else None
+                base_face = cf.extract_role_image("face_diffuse") if cf is not None else None
+
+                if custom_body_b64:
+                    base_body = _b64_to_img(custom_body_b64)
+                elif donor_cf_id is not None and str(donor_cf_id).strip() != "":
+                    d_path = game_dir / f"png{int(donor_cf_id):04d}.iff"
+                    if not d_path.is_file():
+                        self._send_json({"error": f"Donor png{int(donor_cf_id):04d}.iff not found."}, status=400)
+                        return
+                    d_cf = CyberfaceIff.from_file(d_path)
+                    base_body = d_cf.extract_role_image("body_arms")
+                    if base_body is None:
+                        self._send_json({"error": "Donor .iff has no body_arms texture."}, status=400)
+                        return
+                else:
+                    base_body = cf.extract_role_image("body_arms") if cf is not None else None
+                    if base_body is None:
+                        self._send_json({"error": f"png{cf_id:04d}.iff has no body_arms texture."}, status=400)
+                        return
+
+                body_out, face_out = render_player_body_textures(
+                    base_body,
+                    base_face_img=base_face,
+                    albedo_cfg=albedo_cfg,
+                    tattoo_layers=tattoo_layers,
+                )
+                self._send_json({
+                    "body_preview": _img_to_b64(body_out),
+                    "face_preview": _img_to_b64(face_out) if face_out is not None else (_img_to_b64(base_face) if base_face is not None else None),
+                    "has_neck_edits": face_out is not None,
+                })
+                return
+
+            if parsed.path == "/api/body/save-player":
+                game_dir = Path(body.get("game_dir", ""))
+                ros_path = Path(body.get("ros_path", ""))
+                pid = int(body.get("pid", -1))
+                cf_id = int(body.get("cf_id", 0))
+                donor_cf_id = body.get("donor_cf_id")
+                custom_body_b64 = str(body.get("custom_body_b64") or "")
+                albedo_cfg = body.get("albedo_cfg") or {}
+                tattoo_layers = body.get("tattoo_layers") or []
+                build_cfg = body.get("build_cfg") or {}
+                save_albedo = bool(body.get("save_albedo", True))
+                save_build = bool(body.get("save_build", True))
+
+                result: dict[str, Any] = {"iff": None, "ros": None}
+
+                if save_albedo:
+                    iff_path = game_dir / f"png{cf_id:04d}.iff"
+                    if not iff_path.is_file():
+                        self._send_json({"error": f"png{cf_id:04d}.iff not found in {game_dir}"}, status=400)
+                        return
+                    cf = CyberfaceIff.from_file(iff_path)
+                    base_face = cf.extract_role_image("face_diffuse")
+                    if custom_body_b64:
+                        base_body = _b64_to_img(custom_body_b64)
+                    elif donor_cf_id is not None and str(donor_cf_id).strip() != "":
+                        d_path = game_dir / f"png{int(donor_cf_id):04d}.iff"
+                        d_cf = CyberfaceIff.from_file(d_path)
+                        base_body = d_cf.extract_role_image("body_arms")
+                    else:
+                        base_body = cf.extract_role_image("body_arms")
+                    if base_body is None:
+                        self._send_json({"error": "No body_arms texture found to save."}, status=400)
+                        return
+
+                    body_out, face_out = render_player_body_textures(
+                        base_body,
+                        base_face_img=base_face,
+                        albedo_cfg=albedo_cfg,
+                        tattoo_layers=tattoo_layers,
+                    )
+                    result["iff"] = save_player_body_to_iff(
+                        game_dir,
+                        cf_id,
+                        body_out,
+                        new_face_img=face_out,
+                        make_backup=True,
+                    )
+                    result["body_preview"] = _img_to_b64(body_out)
+                    if face_out is not None:
+                        result["face_preview"] = _img_to_b64(face_out)
+
+                if save_build and pid >= 0 and ros_path.is_file():
+                    ros = RosterFile.from_file(ros_path)
+                    updated_player = ros.update_player_build(
+                        pid,
+                        height_cm=build_cfg.get("height_cm"),
+                        weight_lbs=build_cfg.get("weight_lbs"),
+                        body_type=build_cfg.get("body_type"),
+                        muscle_tone=build_cfg.get("muscle_tone"),
+                        skin_tone=build_cfg.get("skin_tone"),
+                    )
+                    ros_save = ros.save(ros_path, make_backup=True)
+                    result["ros"] = {
+                        "player": updated_player,
+                        "saved_path": ros_save["saved_path"],
+                        "backup_path": ros_save["backup_path"],
+                    }
+
+                self._send_json(result)
+                return
+
+            if parsed.path == "/api/body/global-inspect":
+                game_dir = Path(body.get("game_dir", ""))
+                info = inspect_global_bodies(game_dir)
+                info["profiles"] = BODY_PROFILES.list_profiles(game_dir) if info.get("exists") else {"profiles": []}
+                self._send_json(info)
+                return
+
+            if parsed.path == "/api/body/global-preview-3d":
+                game_dir = Path(body.get("game_dir", ""))
+                model_hash = str(body.get("hash") or "")
+                sliders = body.get("sliders") or None
+                try:
+                    mesh = extract_global_body_preview(game_dir, model_hash, sliders=sliders)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(mesh)
+                return
+
+            if parsed.path == "/api/body/global-apply-sculpt":
+                game_dir = Path(body.get("game_dir", ""))
+                model_hash = str(body.get("hash") or "")
+                sliders = body.get("sliders") or None
+                obj_text = body.get("obj_text") or None
+                apply_all = bool(body.get("apply_to_all_slots", False))
+                try:
+                    res = apply_sculpt_to_global_iff(
+                        APP_ROOT,
+                        game_dir,
+                        model_hash,
+                        sliders=sliders,
+                        obj_text=obj_text,
+                        apply_to_all_slots=apply_all,
+                    )
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/body/global-profile-save":
+                game_dir = Path(body.get("game_dir", ""))
+                name = str(body.get("name") or "Custom Body Profile")
+                note = str(body.get("note") or "")
+                try:
+                    profiles = BODY_PROFILES.save_current_as_profile(game_dir, name, note)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json({"profiles": profiles})
+                return
+
+            if parsed.path == "/api/body/global-profile-activate":
+                game_dir = Path(body.get("game_dir", ""))
+                profile_id = str(body.get("profile_id") or "")
+                try:
+                    res = BODY_PROFILES.activate_profile(game_dir, profile_id)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/body/global-profile-delete":
+                game_dir = Path(body.get("game_dir", ""))
+                profile_id = str(body.get("profile_id") or "")
+                try:
+                    profiles = BODY_PROFILES.delete_profile(game_dir, profile_id)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json({"profiles": profiles})
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND)

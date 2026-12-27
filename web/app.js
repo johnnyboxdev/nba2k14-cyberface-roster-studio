@@ -839,6 +839,9 @@ async function scanFolders() {
     $("scanBtn").disabled = false;
     $("scanBtn").textContent = "Scan Game & Roster";
   }
+  if (window.BodyCreatorStudio?.onRosterScanned) {
+    window.BodyCreatorStudio.onRosterScanned();
+  }
 }
 
 function renderAudioNamesDropdown(query = "", forceSelectId = null) {
@@ -2673,6 +2676,13 @@ function switchWorkspacePage(pageName) {
     }
     if (window.ProJerseyStudio?.onEnterPage) {
       window.ProJerseyStudio.onEnterPage();
+    }
+  } else if (pageName === "body") {
+    if ($("jbGameDirInput") && $("gameDirInput") && $("jbGameDirInput").value.trim()) {
+      $("gameDirInput").value = $("jbGameDirInput").value.trim();
+    }
+    if (window.BodyCreatorStudio?.onEnterPage) {
+      window.BodyCreatorStudio.onEnterPage();
     }
   }
 }

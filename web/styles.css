@@ -1833,6 +1833,312 @@ input[type="color"] {
   background: rgba(250, 204, 21, 0.25);
 }
 
+/* ==========================================================================
+   Body Creator (Tattoos, Body Albedo & 3D global.iff Sculpting)
+   ========================================================================== */
+
+.bc-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.bc-filter-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.bc-warn-banner {
+  margin: 12px 24px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.bc-panel {
+  display: none;
+}
+
+.bc-panel.active {
+  display: block;
+}
+
+.bc-two-col {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.bc-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bc-surface-toggle {
+  display: flex;
+  gap: 6px;
+}
+
+.bc-box {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 12px;
+  margin-bottom: 12px;
+}
+
+.bc-box-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.bc-flash-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.bc-flash-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.bc-flash-item:hover {
+  transform: translateY(-1px);
+  border-color: #ec4899;
+  background: rgba(236, 72, 153, 0.12);
+}
+
+.bc-flash-item img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 6px;
+  padding: 3px;
+}
+
+.bc-flash-item span {
+  font-size: 10px;
+  text-align: center;
+  line-height: 1.15;
+  color: #cbd5e1;
+}
+
+.bc-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.bc-layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(30, 41, 59, 0.55);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.bc-layer-row.selected {
+  border-color: #ec4899;
+  background: rgba(236, 72, 153, 0.15);
+}
+
+.bc-layer-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bc-layer-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.bc-snap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.bc-snap-btn {
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.bc-snap-btn:hover {
+  border-color: #38bdf8;
+  color: #fff;
+}
+
+.bc-slider-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.bc-slider-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.bc-canvas-stage {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0b1120;
+}
+
+#bcTattooCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+#bcTattooCanvas:active {
+  cursor: grabbing;
+}
+
+.bc-save-bar {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.bc-albedo-preview-wrap {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0b1120;
+}
+
+.bc-albedo-preview-wrap img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.bc-build-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+
+.bc-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bc-3d-stage {
+  position: relative;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 35%, #1e293b 0%, #090d16 100%);
+}
+
+#bcBody3dCanvas {
+  display: block;
+  width: 100%;
+  height: 440px;
+  cursor: grab;
+  touch-action: none;
+}
+
+#bcBody3dCanvas:active {
+  cursor: grabbing;
+}
+
+.bc-3d-overlay {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font-size: 11px;
+  color: #cbd5e1;
+  pointer-events: none;
+}
+
+.bc-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.bc-profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(30, 41, 59, 0.55);
+  font-size: 12px;
+}
+
+.bc-profile-row.active {
+  border-color: rgba(34, 197, 94, 0.65);
+  background: rgba(34, 197, 94, 0.12);
+}
+
 @media (max-width: 1140px) {
   .app-shell { flex-direction: column; }
   .app-sidebar {
@@ -1847,12 +2153,15 @@ input[type="color"] {
   .sidebar-nav { flex-direction: row; flex-wrap: wrap; }
   .sidebar-footer { display: none; }
   .jb-player-bar { left: 0; }
-  .paths-bar, .jukebox-paths-bar, .face-grid, .bio-grid, .import-grid, .mode-cards, .dna-clone-grid, .team-studio-grid, .pro-team-grid, .jersey-designer-layout, .jukebox-grid, .pro-patches-grid, .pro-uv-grid {
+  .paths-bar, .jukebox-paths-bar, .face-grid, .bio-grid, .import-grid, .mode-cards, .dna-clone-grid, .team-studio-grid, .pro-team-grid, .jersey-designer-layout, .jukebox-grid, .pro-patches-grid, .pro-uv-grid, .bc-two-col {
     grid-template-columns: 1fr;
   }
+  .bc-build-grid { grid-template-columns: repeat(2, 1fr); }
+  .bc-flash-grid { grid-template-columns: repeat(3, 1fr); }
   .pro-color-row-5 { grid-template-columns: repeat(3, 1fr); }
   .dunk-slots-grid { grid-template-columns: repeat(3, 1fr); }
   .sig-slots-bar { grid-template-columns: repeat(2, 1fr); }
   .sig-skills-grid { grid-template-columns: 1fr; }
 }
+
 

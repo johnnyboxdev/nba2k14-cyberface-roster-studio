@@ -44,11 +44,19 @@
             <small>Pro Jerseys, Logos &amp; Lineups</small>
           </span>
         </button>
+
+        <button class="sidebar-nav-btn" data-page="body" id="navPageBody">
+          <span class="sidebar-nav-icon">💪</span>
+          <span class="sidebar-nav-text">
+            <strong>Body Creator</strong>
+            <small>Tattoos, Albedo &amp; 3D Body</small>
+          </span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="sidebar-footer-tip">
-          <strong>🛡️ Safe Modding:</strong> Rosters, jerseys, logos &amp; <code>jukeboxmusic.bin</code> are auto-backed up before any edit.
+          <strong>🛡️ Safe Modding:</strong> Rosters, cyberfaces, jerseys, <code>global.iff</code> &amp; <code>jukeboxmusic.bin</code> are auto-backed up before any edit.
         </div>
       </div>
     </aside>
@@ -1561,6 +1569,498 @@
           </div>
         </main>
       </div> <!-- end #page-teams -->
+
+      <!-- ================================================================
+           PAGE 4: BODY CREATOR (EXISTING PLAYERS ONLY — TATTOOS, ALBEDO & 3D BODY)
+           ================================================================ -->
+      <div class="studio-page" id="page-body">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-badge" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);">BODY</div>
+            <div>
+              <h1>Body Creator — Tattoos, Albedo &amp; 3D Body Studio</h1>
+              <p class="subtitle">Edit Existing Players' <code>body_arms</code> Tattoos &amp; Skin Albedo + Sculpt Shared 3D Body / Female Models (<code>global.iff</code>)</p>
+            </div>
+          </div>
+          <div class="status-pills">
+            <span class="pill pill-muted" id="bcPlayerPill">Player: None selected</span>
+            <span class="pill pill-muted" id="bcGlobalPill">global.iff: Not scanned</span>
+          </div>
+        </header>
+
+        <!-- EXISTING PLAYER PICKER BAR -->
+        <section class="paths-bar bc-picker-bar">
+          <div class="path-field" style="flex:0 0 auto;">
+            <label>Filter Roster</label>
+            <div class="bc-filter-pills">
+              <button type="button" class="btn btn-sm btn-primary bc-filter-btn active" data-filter="custom" id="bcFilterCustom">⭐ Custom Players</button>
+              <button type="button" class="btn btn-sm btn-secondary bc-filter-btn" data-filter="all" id="bcFilterAll">🏀 All Players</button>
+            </div>
+          </div>
+          <div class="path-field" style="flex:1; min-width:200px;">
+            <label for="bcPlayerSearch">Search Existing Player (from your <code>.ROS</code>)</label>
+            <input type="text" id="bcPlayerSearch" placeholder="Type player name, team, or CF ID (e.g. 9001, Boss Atan, Kobe)..." autocomplete="off" />
+          </div>
+          <div class="path-field" style="flex:1.4; min-width:260px;">
+            <label for="bcPlayerSelect">Select Existing Player</label>
+            <select id="bcPlayerSelect">
+              <option value="">Scan Game &amp; Roster first to load existing players...</option>
+            </select>
+          </div>
+          <div class="path-actions" style="display:flex; gap:8px; align-items:flex-end;">
+            <button type="button" id="bcReloadPlayerBtn" class="btn btn-primary">Load Player</button>
+            <button type="button" id="bcRescanBtn" class="btn btn-secondary" title="Rescan .ROS & global.iff">🔄 Rescan</button>
+          </div>
+        </section>
+
+        <!-- SAFETY WARNING FOR VANILLA NBA PLAYERS -->
+        <div id="bcVanillaWarn" class="bc-warn-banner" style="display:none;">
+          ⚠️ <strong>Vanilla NBA Player Selected (<span id="bcVanillaCfLabel">png0000.iff</span>):</strong>
+          Saving Tattoos or Body Albedo will modify this player's original <code>.iff</code> file (an automatic backup is always saved to <code>backups/</code>).
+          For brand-new characters, create them in <strong>Player &amp; Roster Studio</strong> first!
+        </div>
+
+        <!-- BODY CREATOR SUB-TABS -->
+        <nav class="step-tabs bc-subtabs">
+          <button type="button" class="tab-btn active" data-bctab="tattoos"><span>1</span> 🎨 Tattoo Studio</button>
+          <button type="button" class="tab-btn" data-bctab="albedo"><span>2</span> ✨ Body Albedo &amp; Skin</button>
+          <button type="button" class="tab-btn" data-bctab="body3d"><span>3</span> 🧊 3D Body &amp; Female Sculpt</button>
+        </nav>
+
+        <main class="studio-main">
+          <!-- ============================================================
+               SUB-TAB 1: TATTOO STUDIO
+               ============================================================ -->
+          <section class="bc-panel active" id="bctab-tattoos">
+            <div class="bc-two-col">
+              <!-- LEFT: Tattoo Tools & Layer Inspector -->
+              <div class="card bc-controls-card">
+                <div class="bc-row-between" style="margin-bottom:10px;">
+                  <h2 style="margin:0;">Tattoo Layers &amp; Flash</h2>
+                  <div class="bc-surface-toggle">
+                    <button type="button" class="btn btn-sm btn-primary bc-surf-btn active" data-surf="body" id="bcSurfBody">💪 Body &amp; Arms</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-surf-btn" data-surf="neck" id="bcSurfNeck">🗣️ Neck (Face)</button>
+                  </div>
+                </div>
+
+                <!-- Upload Custom Tattoo -->
+                <div class="bc-box">
+                  <div class="bc-box-title">📤 Upload Custom Tattoo Image (PNG / JPG)</div>
+                  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+                      + Upload Tattoo PNG/JPG
+                      <input type="file" id="bcTattooUploadInput" accept="image/*" style="display:none;" />
+                    </label>
+                    <label class="checkbox-label" style="font-size:12px;">
+                      <input type="checkbox" id="bcRemoveWhiteCheck" checked />
+                      <span>Auto remove white background</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Add Text / Script Tattoo -->
+                <div class="bc-box">
+                  <div class="bc-box-title">✍️ Add Text / Script Tattoo</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <input type="text" id="bcTextTatInput" placeholder="e.g. PILIPINAS, FAMILY, 1998..." style="flex:1; min-width:140px;" />
+                    <select id="bcTextTatFont" style="width:115px;">
+                      <option value="gothic">Old English</option>
+                      <option value="script">Script / Cursive</option>
+                      <option value="bold">Bold Block</option>
+                      <option value="serif">Classic Serif</option>
+                    </select>
+                    <button type="button" id="bcAddTextTatBtn" class="btn btn-secondary btn-sm">+ Add Text</button>
+                  </div>
+                </div>
+
+                <!-- Built-in Starter Flash Gallery -->
+                <div class="bc-box">
+                  <div class="bc-box-title">⚡ Starter Flash Pack (Click to Stamp)</div>
+                  <div class="bc-flash-grid" id="bcFlashGrid"></div>
+                </div>
+
+                <!-- Active Layers List -->
+                <div class="bc-box">
+                  <div class="bc-row-between" style="margin-bottom:6px;">
+                    <div class="bc-box-title" style="margin:0;">🗂️ Tattoo Layers (<span id="bcLayerCount">0</span>)</div>
+                    <button type="button" id="bcClearLayersBtn" class="btn btn-sm btn-secondary">Clear All</button>
+                  </div>
+                  <div id="bcLayerList" class="bc-layer-list">
+                    <div class="hint">No tattoos added yet. Upload a PNG/JPG, add text, or click a flash icon above!</div>
+                  </div>
+                </div>
+
+                <!-- Selected Layer Inspector -->
+                <div class="bc-box" id="bcLayerInspector" style="display:none;">
+                  <div class="bc-row-between" style="margin-bottom:8px;">
+                    <div class="bc-box-title" style="margin:0;">🎚️ Edit Selected Layer</div>
+                    <div style="display:flex; gap:4px;">
+                      <button type="button" id="bcDupLayerBtn" class="btn btn-sm btn-secondary" title="Duplicate layer">⧉</button>
+                      <button type="button" id="bcFlipXBtn" class="btn btn-sm btn-secondary" title="Flip Horizontal">⇄</button>
+                      <button type="button" id="bcFlipYBtn" class="btn btn-sm btn-secondary" title="Flip Vertical">⇅</button>
+                      <button type="button" id="bcDelLayerBtn" class="btn btn-sm btn-secondary" style="color:#f87171;" title="Delete layer">🗑️</button>
+                    </div>
+                  </div>
+
+                  <div class="bc-snap-row" id="bcSnapZoneBtns"></div>
+
+                  <div class="bc-slider-grid">
+                    <label>Size <span id="bcValScale">35%</span>
+                      <input type="range" id="bcLayerScale" min="0.08" max="1.6" step="0.01" value="0.35" />
+                    </label>
+                    <label>Rotate <span id="bcValRot">0°</span>
+                      <input type="range" id="bcLayerRot" min="-180" max="180" step="1" value="0" />
+                    </label>
+                    <label>Opacity <span id="bcValOpacity">82%</span>
+                      <input type="range" id="bcLayerOpacity" min="0.1" max="1.0" step="0.02" value="0.82" />
+                    </label>
+                    <label>Skin Blur <span id="bcValBlur">0.5px</span>
+                      <input type="range" id="bcLayerBlur" min="0" max="2.2" step="0.05" value="0.45" />
+                    </label>
+                  </div>
+
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+                    <div>
+                      <label style="font-size:12px;">Ink Blend Mode</label>
+                      <select id="bcLayerBlend">
+                        <option value="realistic_ink">Realistic Sub-Dermal Ink</option>
+                        <option value="multiply">Multiply (Dark Ink)</option>
+                        <option value="normal">Normal (Vibrant Color)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:12px;">Ink Color</label>
+                      <div style="display:flex; gap:6px; align-items:center;">
+                        <input type="color" id="bcLayerColor" value="#141c24" style="width:42px; height:32px; padding:2px;" />
+                        <label class="checkbox-label" style="font-size:11.5px;">
+                          <input type="checkbox" id="bcLayerOriginalColor" />
+                          <span>Keep RGB</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="bcLayerCurveWrap" style="margin-top:8px; display:none;">
+                    <label style="font-size:12px;">Text Arch / Curve <span id="bcValCurve">0</span>
+                      <input type="range" id="bcLayerCurve" min="-1" max="1" step="0.05" value="0" />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- RIGHT: Interactive 512x512 Tattoo UV Canvas + Save -->
+              <div class="card bc-canvas-card">
+                <div class="bc-row-between" style="margin-bottom:8px;">
+                  <div>
+                    <h2 style="margin:0;">Interactive Tattoo Canvas (<span id="bcCanvasSurfaceTitle">body_arms 512×512</span>)</h2>
+                    <small class="hint">Drag tattoos directly on the skin texture. Scroll wheel over canvas to resize selected layer!</small>
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <label class="checkbox-label" style="font-size:12px;">
+                      <input type="checkbox" id="bcShowGuidesCheck" checked />
+                      <span>Anatomy Guides</span>
+                    </label>
+                    <button type="button" id="bcRenderPreviewBtn" class="btn btn-sm btn-secondary">✨ Render Ink Preview</button>
+                  </div>
+                </div>
+
+                <div class="bc-canvas-stage">
+                  <canvas id="bcTattooCanvas" width="512" height="512"></canvas>
+                </div>
+
+                <div class="bc-save-bar">
+                  <button type="button" id="bcSaveTattoosBtn" class="btn btn-import" style="flex:1; padding:12px 16px; font-size:14.5px;">
+                    💾 SAVE TATTOOS &amp; ALBEDO TO PLAYER (.IFF)
+                  </button>
+                  <button type="button" id="bcDownloadBodyPngBtn" class="btn btn-secondary">⬇️ Download PNG</button>
+                </div>
+                <div id="bcTattooResultBox" class="result-box" style="display:none; margin-top:10px;"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ============================================================
+               SUB-TAB 2: BODY ALBEDO & SKIN EDITOR
+               ============================================================ -->
+          <section class="bc-panel" id="bctab-albedo">
+            <div class="bc-two-col">
+              <div class="card">
+                <h2>Body Albedo, Skin Shading &amp; Tattoo Eraser</h2>
+
+                <div class="bc-box">
+                  <div class="bc-box-title">⚧️ Skin Finish / Gender Anatomy Shading</div>
+                  <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-secondary bc-finish-preset" data-val="-75">👩 Smooth Female Skin</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-finish-preset" data-val="-35">✨ Soft / Clean</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-finish-preset" data-val="0">Natural (0)</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-finish-preset" data-val="60">💪 Athletic Defined</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-finish-preset" data-val="95">🔥 Ripped / Vascular</button>
+                  </div>
+                  <label>Skin Finish <strong id="bcValSkinFinish">0 (Natural)</strong>
+                    <input type="range" id="bcSkinFinish" min="-100" max="100" step="5" value="0" />
+                  </label>
+                  <small class="hint">Negative values smoothly erase harsh male pec creases &amp; arm veins (great for female players!). Positive values boost muscle definition.</small>
+                </div>
+
+                <div class="bc-box">
+                  <div class="bc-box-title">🎨 Skin Tone &amp; Face Matching</div>
+                  <label class="checkbox-label" style="margin-bottom:10px;">
+                    <input type="checkbox" id="bcMatchFaceCheck" />
+                    <span>Auto-match body skin tone to this player's <code>face_diffuse</code> neck</span>
+                  </label>
+                  <div class="bc-slider-grid">
+                    <label>Brightness <span id="bcValBright">1.00</span>
+                      <input type="range" id="bcAlbedoBright" min="0.55" max="1.55" step="0.02" value="1.0" />
+                    </label>
+                    <label>Warmth <span id="bcValWarmth">0.00</span>
+                      <input type="range" id="bcAlbedoWarmth" min="-1.0" max="1.0" step="0.05" value="0.0" />
+                    </label>
+                    <label>Contrast <span id="bcValContrast">1.00</span>
+                      <input type="range" id="bcAlbedoContrast" min="0.6" max="1.5" step="0.02" value="1.0" />
+                    </label>
+                    <label>Saturation <span id="bcValSat">1.00</span>
+                      <input type="range" id="bcAlbedoSat" min="0.4" max="1.6" step="0.02" value="1.0" />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="bc-box">
+                  <div class="bc-box-title">🧼 Erase Existing Built-In Tattoos</div>
+                  <select id="bcTattooCleanupSelect">
+                    <option value="off">Off — Keep player's existing tattoos</option>
+                    <option value="auto">Auto Clean — Scrub single-arm &amp; dark ink</option>
+                    <option value="deep">Deep Scrub — Clean heavy dual-arm sleeves &amp; chest ink</option>
+                  </select>
+                </div>
+
+                <div class="bc-box">
+                  <div class="bc-box-title">🧬 Donor Body / Photoshop Raw PNG</div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <input type="number" id="bcDonorCfInput" placeholder="Donor CF ID (e.g. 195)" style="width:170px;" />
+                    <button type="button" id="bcUseDonorBtn" class="btn btn-sm btn-secondary">Load Donor Body</button>
+                    <button type="button" id="bcResetDonorBtn" class="btn btn-sm btn-secondary">Reset to Player's Own</button>
+                  </div>
+                  <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                    <label class="btn btn-sm btn-secondary" style="cursor:pointer;">
+                      📤 Upload Custom 512×512 PNG
+                      <input type="file" id="bcCustomBodyPngInput" accept="image/*" style="display:none;" />
+                    </label>
+                    <button type="button" id="bcDownloadRawAlbedoBtn" class="btn btn-sm btn-secondary">⬇️ Export Current body_arms.png</button>
+                  </div>
+                  <small class="hint" id="bcBodySourceHint">Source: Player's own body_arms texture</small>
+                </div>
+
+                <div style="display:flex; gap:8px; margin-top:12px;">
+                  <button type="button" id="bcApplyAlbedoPreviewBtn" class="btn btn-secondary">🔄 Refresh Preview</button>
+                  <button type="button" id="bcSaveAlbedoBtn" class="btn btn-import" style="flex:1;">💾 Save Body Albedo to Player (.IFF)</button>
+                </div>
+                <div id="bcAlbedoResultBox" class="result-box" style="display:none; margin-top:10px;"></div>
+              </div>
+
+              <div class="card">
+                <h2>Live Body Albedo Preview (<code>512×512 DXT1</code>)</h2>
+                <p class="hint">Includes both your Albedo adjustments and any Tattoos placed in Tab 1.</p>
+                <div class="bc-albedo-preview-wrap">
+                  <img id="bcAlbedoPreviewImg" alt="Body Albedo Preview" />
+                </div>
+                <div id="bcAlbedoCompareRow" style="display:flex; gap:10px; margin-top:10px; align-items:center;">
+                  <div style="flex:1; font-size:12px; color:var(--text-muted);">
+                    Skin RGB: <code id="bcSkinRgbLabel">--</code> &nbsp;|&nbsp; Face Neck RGB: <code id="bcNeckRgbLabel">--</code>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ============================================================
+               SUB-TAB 3: 3D BODY & FEMALE SCULPT (.ROS + GLOBAL.IFF)
+               ============================================================ -->
+          <section class="bc-panel" id="bctab-body3d">
+            <!-- SECTION A: Per-Player .ROS Build -->
+            <div class="card" style="margin-bottom:16px;">
+              <div class="bc-row-between" style="flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                <div>
+                  <h2 style="margin:0;">1. Existing Player Physical Build (<code>.ROS</code> — Per-Player)</h2>
+                  <small class="hint">Changes only the currently selected player in your roster.</small>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-secondary" id="bcPresetFemaleGuardBtn">👩 Female Guard (5'8", 138lb, Slot 2)</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="bcPresetFemaleWingBtn">👩 Female Wing (6'0", 155lb, Slot 2)</button>
+                </div>
+              </div>
+
+              <div class="bc-build-grid">
+                <div class="form-group">
+                  <label>Height (ft / in)</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="number" id="bcHeightFt" min="4" max="7" value="6" />
+                    <input type="number" id="bcHeightIn" min="0" max="11" value="2" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="bcWeightLbs">Weight (lbs)</label>
+                  <input type="number" id="bcWeightLbs" min="105" max="360" value="195" />
+                </div>
+                <div class="form-group">
+                  <label for="bcBodyTypeSelect">3D Body Type Slot</label>
+                  <select id="bcBodyTypeSelect">
+                    <option value="0">0 — Thin / Average (943 NBA players)</option>
+                    <option value="1">1 — Athletic / Broad (280 NBA players)</option>
+                    <option value="2">2 — Heavy (Only 8 NBA players — Best Female Slot!)</option>
+                    <option value="3">3 — Muscular / Ripped (16 NBA players)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="bcMuscleToneSelect">Muscle Tone</label>
+                  <select id="bcMuscleToneSelect">
+                    <option value="0">0 — Smooth / Normal (Recommended Female)</option>
+                    <option value="1">1 — Ripped / Defined</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="bcSkinToneSelect">Skin Tone (0–5)</label>
+                  <select id="bcSkinToneSelect">
+                    <option value="0">0 — Deep Dark</option>
+                    <option value="1">1 — Dark Brown</option>
+                    <option value="2">2 — Medium-Dark</option>
+                    <option value="3">3 — Tan / Brown</option>
+                    <option value="4">4 — Light Tan / Moreno</option>
+                    <option value="5">5 — Fair / Light</option>
+                  </select>
+                </div>
+                <div class="form-group" style="display:flex; align-items:flex-end;">
+                  <button type="button" id="bcSaveBuildBtn" class="btn btn-primary" style="width:100%;">💾 Save Build to .ROS</button>
+                </div>
+              </div>
+              <div id="bcBuildResultBox" class="result-box" style="display:none; margin-top:8px;"></div>
+            </div>
+
+            <!-- SECTION B: Shared 3D Body Models in global.iff -->
+            <div class="bc-two-col">
+              <!-- LEFT: 3D Slot Selector + Sculpt Sliders + Blender OBJ -->
+              <div class="card">
+                <div class="bc-row-between" style="margin-bottom:8px;">
+                  <h2 style="margin:0;">2. Shared 3D Body Sculpting (<code>global.iff</code>)</h2>
+                  <button type="button" id="bcScanGlobalBtn" class="btn btn-sm btn-secondary">🔄 Scan global.iff</button>
+                </div>
+                <p class="hint" style="margin-top:0;">
+                  NBA 2K14 shares <strong>4 high-res 3D body models</strong> inside <code>global.iff</code>.
+                  Sculpt <strong>1 dedicated slot</strong> (e.g. Heavy / Body Type 2, used by only 8 NBA players) for Female players so Male NBA players stay untouched!
+                  <em>(Tip: Turn <strong>Cloth Simulation = OFF</strong> in 2K14 Video Settings so the sculpted jersey chest renders directly from <code>global.iff</code>.)</em>
+                </p>
+
+                <div class="form-group">
+                  <label for="bcGlobalSlotSelect">Select 3D Body Slot in <code>global.iff</code></label>
+                  <select id="bcGlobalSlotSelect">
+                    <option value="">Scanning global.iff...</option>
+                  </select>
+                  <small class="hint" id="bcGlobalSlotMetrics"></small>
+                </div>
+
+                <!-- 1-Click Quick Sculpt Presets -->
+                <div class="bc-box">
+                  <div class="bc-box-title">⚡ 1-Click Female &amp; Body Presets</div>
+                  <div class="bc-preset-row" id="bcSculptPresetBtns"></div>
+                </div>
+
+                <!-- Built-in 3D Body Sliders -->
+                <div class="bc-box">
+                  <div class="bc-box-title">🎛️ Built-In 3D Body &amp; Bust Sliders (Live 3D Preview)</div>
+                  <div class="bc-slider-grid">
+                    <label>Bust Size (Boobs) <strong id="bcValBust">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="bust_size" min="0" max="1.25" step="0.02" value="0" />
+                    </label>
+                    <label>Bust Lift / Height <strong id="bcValBustLift">0</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="bust_lift" min="-1" max="1" step="0.05" value="0" />
+                    </label>
+                    <label>Bust Spacing <strong id="bcValBustSpace">0</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="bust_spacing" min="-1" max="1" step="0.05" value="0" />
+                    </label>
+                    <label>Waist Slim (Hourglass) <strong id="bcValWaist">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="waist_slim" min="-0.8" max="0.9" step="0.02" value="0" />
+                    </label>
+                    <label>Shoulder Width <strong id="bcValShoulder">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="shoulder_width" min="-0.8" max="0.8" step="0.02" value="0" />
+                    </label>
+                    <label>Hip Curve <strong id="bcValHip">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="hip_curve" min="-0.5" max="0.9" step="0.02" value="0" />
+                    </label>
+                    <label>Glute Curve <strong id="bcValGlute">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="glute_curve" min="-0.4" max="0.9" step="0.02" value="0" />
+                    </label>
+                    <label>Arm Thickness <strong id="bcValArm">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="arm_thickness" min="-0.7" max="0.7" step="0.02" value="0" />
+                    </label>
+                    <label>Leg / Thigh Thickness <strong id="bcValLeg">0%</strong>
+                      <input type="range" class="bc-sculpt-slider" data-key="leg_thickness" min="-0.6" max="0.6" step="0.02" value="0" />
+                    </label>
+                  </div>
+
+                  <label class="checkbox-label" style="margin-top:10px;">
+                    <input type="checkbox" id="bcApplyAllSlotsCheck" />
+                    <span>Apply sculpt to <strong>ALL 4 body slots</strong> (use for All-Female / WNBA profile)</span>
+                  </label>
+
+                  <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                    <button type="button" id="bcPreview3dBtn" class="btn btn-secondary">🔄 Refresh 3D View</button>
+                    <button type="button" id="bcApplySlidersBtn" class="btn btn-import" style="flex:1;">🚀 Apply 3D Sculpt to global.iff</button>
+                  </div>
+                </div>
+
+                <!-- Pro Blender .OBJ Workflow -->
+                <div class="bc-box">
+                  <div class="bc-box-title">🧊 Pro Mode: Sculpt Selected Body Slot in Blender (.OBJ)</div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <button type="button" id="bcExportBodyObjBtn" class="btn btn-sm btn-secondary">📦 Export Slot to Blender (.OBJ ZIP)</button>
+                    <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+                      📥 Import Sculpted .OBJ
+                      <input type="file" id="bcImportBodyObjInput" accept=".obj" style="display:none;" />
+                    </label>
+                  </div>
+                  <small class="hint" id="bcObjStatusHint">Export preserves exact 23,556 vertex order &amp; draw parts. Do not use Dyntopo/Remesh in Blender.</small>
+                </div>
+
+                <div id="bcGlobalResultBox" class="result-box" style="display:none; margin-top:10px;"></div>
+              </div>
+
+              <!-- RIGHT: Live WebGL 3D Viewer + global.iff Profile Swapper -->
+              <div class="card">
+                <div class="bc-row-between" style="margin-bottom:8px;">
+                  <div>
+                    <h2 style="margin:0;">Live 3D Body Preview (<code>global.iff</code>)</h2>
+                    <small class="hint">Drag to rotate 360° • Scroll to zoom • Real NBA 2K14 vertices</small>
+                  </div>
+                  <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-secondary bc-cam-btn" data-cam="front">Front</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-cam-btn" data-cam="threeq">3/4</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-cam-btn" data-cam="side">Side</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-cam-btn" data-cam="back">Back</button>
+                    <button type="button" class="btn btn-sm btn-secondary bc-cam-btn" data-cam="chest">Zoom Chest</button>
+                  </div>
+                </div>
+
+                <div class="bc-3d-stage">
+                  <canvas id="bcBody3dCanvas" width="540" height="460"></canvas>
+                  <div class="bc-3d-overlay" id="bc3dStatusBadge">Select a body slot to load 3D mesh</div>
+                </div>
+
+                <!-- 1-CLICK GLOBAL.IFF PROFILE SWAPPER -->
+                <div class="bc-box" style="margin-top:14px;">
+                  <div class="bc-box-title">🛡️ 1-Click <code>global.iff</code> Body Profile Swapper</div>
+                  <p class="hint" style="margin:0 0 8px;">Your untouched <strong>Vanilla NBA Original</strong> is automatically backed up before your first edit. Switch between Mixed Male+Female, All-Female WNBA, or Vanilla anytime in 1 click!</p>
+                  <div style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+                    <input type="text" id="bcProfileNameInput" placeholder="Profile name (e.g. Mixed Male+Female, WNBA)..." style="flex:1; min-width:170px;" />
+                    <button type="button" id="bcSaveProfileBtn" class="btn btn-sm btn-primary">💾 Save Current as Profile</button>
+                  </div>
+                  <div id="bcProfileList" class="bc-profile-list">
+                    <div class="hint">Scan global.iff to load saved body profiles.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div> <!-- end #page-body -->
     </div> <!-- end .app-workspace -->
   </div> <!-- end .app-shell -->
 
@@ -1577,5 +2077,6 @@
   <div id="toast" class="toast"></div>
   <script src="/app.js"></script>
   <script src="/jersey_studio.js"></script>
+  <script src="/body_creator.js"></script>
 </body>
 </html>
