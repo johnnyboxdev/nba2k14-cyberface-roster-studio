@@ -2440,6 +2440,18 @@ function setupEventListeners() {
     const el = $(id);
     if (!el) continue;
     el.addEventListener("change", () => {
+      if (id === "fullUvModeCheck" && el.checked) {
+        for (const [sid, vid, val, txt] of [
+          ["frontScaleX", "valFrontScaleX", "1.00", "1.00"],
+          ["frontScaleY", "valFrontScaleY", "1.00", "1.00"],
+          ["frontOffX", "valFrontOffX", "0", "0"],
+          ["frontOffY", "valFrontOffY", "0", "0"],
+          ["frontRot", "valFrontRot", "0", "0°"],
+        ]) {
+          if ($(sid)) $(sid).value = val;
+          if ($(vid)) $(vid).textContent = txt;
+        }
+      }
       if (id === "baldModeCheck" && $("hairStyleSelect")) {
         $("hairStyleSelect").value = el.checked ? "bald" : "keep_base";
         syncHairPaintControls();

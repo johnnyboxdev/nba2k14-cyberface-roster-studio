@@ -103,6 +103,8 @@ class IffModel:
     attr_stride: int
     norm_rel_off: int   # Byte offset of int16x4 normal within attr_stride (or -1)
     uv_rel_off: int     # Byte offset of int16x2 UV0 within attr_stride (or -1)
+    uv_offset: Vec2 = (0.0, 0.0)
+    uv_scale: Vec2 = (1.0, 1.0)
     draw_calls: list[DrawCall] = field(default_factory=list)
 
 
@@ -202,6 +204,8 @@ def _parse_single_model(cf: CyberfaceIff, nh: int, sec0_base: int, vram_base: in
     attr_pos_sec0 = sec0_base + attr_off
     pos_offset: Vec3 = (0.0, 50.0, 0.0)
     pos_scale: Vec3 = (70.0, 70.0, 70.0)
+    uv_offset: Vec2 = (0.0, 0.0)
+    uv_scale: Vec2 = (1.0, 1.0)
     norm_rel_off = -1
     uv_rel_off = -1
 
@@ -218,6 +222,11 @@ def _parse_single_model(cf: CyberfaceIff, nh: int, sec0_base: int, vram_base: in
             norm_rel_off = struct.unpack_from("<B", sec0, ao + 9)[0] * 2
         elif ahash == ATTR_HASH_UV0:
             uv_rel_off = struct.unpack_from("<B", sec0, ao + 9)[0] * 2
+            uo = struct.unpack_from("<2f", sec0, ao + 16)
+            us = struct.unpack_from("<2f", sec0, ao + 32)
+            if abs(us[0]) > 1e-4 and abs(us[1]) > 1e-4:
+                uv_offset = (float(uo[0]), float(uo[1]))
+                uv_scale = (float(us[0]), float(us[1]))
 
     # Parse Stream 0 (and Stream 1 if split morphable head)
     s0_stride = struct.unpack_from("<I", sec0, sec0_base + t88_off + 0x28)[0]
@@ -307,6 +316,8 @@ def _parse_single_model(cf: CyberfaceIff, nh: int, sec0_base: int, vram_base: in
         attr_stride=attr_stride,
         norm_rel_off=norm_rel_off,
         uv_rel_off=uv_rel_off,
+        uv_offset=uv_offset,
+        uv_scale=uv_scale,
         draw_calls=draw_calls,
     )
 
@@ -347,6 +358,8 @@ def read_model_arrays(cf: CyberfaceIff, model: IffModel) -> tuple[list[Vec3], li
     src_pos = cf.sec0 if model.pos_in_sec0 else cf.vram
     ox, oy, oz = model.pos_offset
     sx, sy, sz = model.pos_scale
+    uox, uoy = model.uv_offset
+    usx, usy = model.uv_scale
     inv_32767 = 1.0 / 32767.0
 
     positions: list[Vec3] = []
@@ -375,7 +388,7 @@ def read_model_arrays(cf: CyberfaceIff, model: IffModel) -> tuple[list[Vec3], li
             normals.append((0.0, 1.0, 0.0))
 
         iu, iv = struct.unpack_from("<2h", vram, ao + u_rel)
-        uvs.append((iu * inv_32767, iv * inv_32767))
+        uvs.append((iu * inv_32767 * usx + uox, iv * inv_32767 * usy + uoy))
 
     return positions, normals, uvs
 
@@ -530,6 +543,10 @@ def write_model_uvs(
     a_off = model.attr_vram_off
     a_str = model.attr_stride
     u_rel = model.uv_rel_off
+    uox, uoy = model.uv_offset
+    usx, usy = model.uv_scale
+    inv_usx = 32767.0 / (usx if abs(usx) > 1e-4 else 1.0)
+    inv_usy = 32767.0 / (usy if abs(usy) > 1e-4 else 1.0)
 
     updated = 0
     max_delta = 0.0
@@ -544,8 +561,8 @@ def write_model_uvs(
                 "<2h",
                 cf.vram,
                 a_off + i * a_str + u_rel,
-                _clamp_i16(cu * 32767.0),
-                _clamp_i16(cv * 32767.0),
+                _clamp_i16((cu - uox) * inv_usx),
+                _clamp_i16((cv - uoy) * inv_usy),
             )
             updated += 1
 
