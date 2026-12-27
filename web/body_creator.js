@@ -60,12 +60,22 @@
     else console.log("[BodyCreator]", msg);
   }
 
+  function getAppState() {
+    try {
+      // `state` is declared as a top-level `const` in app.js (global lexical scope, not window.state)
+      // eslint-disable-next-line no-undef
+      return typeof state !== "undefined" ? state : (window.state || {});
+    } catch (_) {
+      return window.state || {};
+    }
+  }
+
   function getConfig() {
-    return (typeof window.state !== "undefined" && window.state?.config) || {};
+    return getAppState()?.config || {};
   }
 
   function getAllPlayers() {
-    return (typeof window.state !== "undefined" && window.state?.scan?.roster?.all_players) || [];
+    return getAppState()?.scan?.roster?.all_players || [];
   }
 
   // --------------------------------------------------------------------------
@@ -81,36 +91,46 @@
     }
     const q = ($("bcPlayerSearch")?.value || "").trim().toLowerCase();
     const customOnly = bcState.filterMode === "custom";
-    let list = customOnly ? all.filter((p) => p.is_custom) : all;
+    const filterFn = (p) =>
+      !q ||
+      (p.name || "").toLowerCase().includes(q) ||
+      (p.team_label || "").toLowerCase().includes(q) ||
+      String(p.cf_id || "").includes(q) ||
+      String(p.pid || "").includes(q);
 
-    // Fallback gracefully if user has 0 custom players yet
+    let list = (customOnly ? all.filter((p) => p.is_custom) : all).filter(filterFn);
+    let fellBackToAll = false;
+
+    // If Custom Players filter has 0 matches (either no custom players yet or user searched an NBA player),
+    // automatically fall back to searching All Players so the searchbar always finds results!
     if (customOnly && list.length === 0) {
-      list = all;
-    }
-
-    if (q) {
-      list = list.filter((p) =>
-        (p.name || "").toLowerCase().includes(q) ||
-        (p.team_label || "").toLowerCase().includes(q) ||
-        String(p.cf_id || "").includes(q) ||
-        String(p.pid || "").includes(q)
-      );
+      const allMatches = all.filter(filterFn);
+      if (allMatches.length > 0) {
+        list = allMatches;
+        fellBackToAll = true;
+      }
     }
 
     const prev = sel.value;
     if (!list.length) {
-      sel.innerHTML = `<option value="">No existing players matched "${q}"</option>`;
+      sel.innerHTML = `<option value="">No existing players matched "${escapeHtml(q)}"</option>`;
       return;
     }
 
-    sel.innerHTML = list.slice(0, 400).map((p) => {
+    const headerOpt = fellBackToAll && q
+      ? `<option value="" disabled>── Showing All Players matching "${escapeHtml(q)}" (${list.length}) ──</option>`
+      : "";
+
+    sel.innerHTML = headerOpt + list.slice(0, 400).map((p) => {
       const badge = p.is_custom ? "⭐ " : "";
       const cf = String(p.cf_id || 0).padStart(4, "0");
-      return `<option value="${p.pid}">${badge}${p.name} — ${p.team_label || "FA"} (#${p.jersey}, CF png${cf})</option>`;
+      return `<option value="${p.pid}">${badge}${escapeHtml(p.name)} — ${escapeHtml(p.team_label || "FA")} (#${p.jersey}, CF png${cf})</option>`;
     }).join("");
 
     if (prev && list.some((p) => String(p.pid) === prev)) {
       sel.value = prev;
+    } else if (list.length > 0) {
+      sel.value = String(list[0].pid);
     }
   }
 
@@ -1251,10 +1271,18 @@
     });
 
     $("bcPlayerSearch")?.addEventListener("input", populatePlayerDropdown);
+    $("bcPlayerSearch")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        populatePlayerDropdown();
+        if ($("bcPlayerSelect")?.value) loadSelectedPlayer();
+      }
+    });
     $("bcReloadPlayerBtn")?.addEventListener("click", loadSelectedPlayer);
     $("bcPlayerSelect")?.addEventListener("change", loadSelectedPlayer);
     $("bcRescanBtn")?.addEventListener("click", async () => {
-      if (typeof window.scanSystem === "function") await window.scanSystem();
+      if (typeof window.scanFolders === "function") await window.scanFolders();
+      else if (typeof scanFolders === "function") await scanFolders();
       populatePlayerDropdown();
       scanGlobalBodies();
     });
