@@ -118,8 +118,12 @@ async function init() {
   setupEventListeners();
   setupSidebarAndJukeboxListeners();
   drawAlignCanvas();
-  loadJerseyControlsToUI();
-  drawJerseyCanvas();
+  if (window.ProJerseyStudio?.onEnterPage) {
+    window.ProJerseyStudio.onEnterPage();
+  } else {
+    loadJerseyControlsToUI();
+    drawJerseyCanvas();
+  }
 
   await scanFolders();
 }
@@ -1238,6 +1242,7 @@ async function loadTeamStudioDetails(tid) {
   if (isNaN(tid)) return;
   state.pendingAddPids = [];
   state.pendingRemovePids = [];
+  state.pendingStarterPids = null;
   try {
     const res = await fetch("/api/team-details", {
       method: "POST",
@@ -1253,7 +1258,11 @@ async function loadTeamStudioDetails(tid) {
     const t = data.team;
     state.teamDetails = t;
 
-    $("teamArtIdBadge").textContent = `Art #${t.art_id} (${t.home_jersey_file})`;
+    if ($("teamArtIdBadge")) $("teamArtIdBadge").textContent = `Art #${t.art_id} (${t.home_jersey_file})`;
+    if ($("tsStatusSlot")) {
+      $("tsStatusSlot").textContent = `Team: ${t.city || ""} ${t.name || ""} (Art #${t.art_id})`;
+      $("tsStatusSlot").className = "pill pill-ok";
+    }
     $("tsCityInput").value = t.city || "";
     $("tsNameInput").value = t.name || "";
     $("tsAbbrInput").value = t.abbr || "";
@@ -1262,12 +1271,19 @@ async function loadTeamStudioDetails(tid) {
     $("tsColor2Input").value = t.color2 || "#fcb654";
     $("tsColor2Hex").value = t.color2 || "#fcb654";
 
-    const hOk = t.home_jersey_exists ? "✓ found" : "not found";
-    const aOk = t.away_jersey_exists ? "✓ found" : "not found";
+    const hOk = t.home_jersey_exists ? "✓" : "missing";
+    const aOk = t.away_jersey_exists ? "✓" : "missing";
+    const xOk = t.alt_jersey_exists ? "✓" : "not in slot";
     const arcs = (t.detected_logo_archives || []).length;
-    $("patchHomeLabel").textContent = `${t.home_jersey_file} (${hOk})`;
-    $("patchAwayLabel").textContent = `${t.away_jersey_file} (${aOk})`;
-    $("jerseyIffInfo").innerHTML = `Team <strong>${t.city} ${t.name}</strong> → <code>${t.home_jersey_file}</code> (${hOk}), <code>${t.away_jersey_file}</code> (${aOk}), and <strong>${arcs}</strong> logo archive(s) ready for one-click in-game import!`;
+    if ($("patchHomeLabel")) $("patchHomeLabel").textContent = `${t.home_jersey_file} (${hOk})`;
+    if ($("patchAwayLabel")) $("patchAwayLabel").textContent = `${t.away_jersey_file} (${aOk})`;
+    if ($("patchAltWrap")) $("patchAltWrap").style.display = t.alt_jersey_exists ? "inline-flex" : "none";
+    if ($("patchAltLabel")) $("patchAltLabel").textContent = `${t.alt_jersey_file || "ux070.iff"} (${xOk})`;
+    if ($("patchAltCheck")) $("patchAltCheck").checked = Boolean(t.alt_jersey_exists);
+    if ($("jerseyIffInfo")) {
+      const altNote = t.alt_jersey_exists ? `, <code>${t.alt_jersey_file}</code> (✓ Alt)` : "";
+      $("jerseyIffInfo").innerHTML = `<strong>${escapeHtml(t.city || "")} ${escapeHtml(t.name || "")}</strong> → <code>${t.home_jersey_file}</code> (${hOk}), <code>${t.away_jersey_file}</code> (${aOk})${altNote}, and <strong>${arcs}</strong> logo archive(s) ready!`;
+    }
 
     if (!state.teamLogoDataUrl && t.current_logo_png) {
       $("teamLogoThumb").src = t.current_logo_png;
@@ -1283,9 +1299,9 @@ async function loadTeamStudioDetails(tid) {
       img.src = t.current_logo_png;
     }
 
-    state.jerseys.home.wordmark = (t.city || t.name || "TEAM").toUpperCase().slice(0, 14);
-    state.jerseys.away.wordmark = (t.name || t.city || "TEAM").toUpperCase().slice(0, 14);
-    syncJerseyWithTeamColors(false);
+    if (window.ProJerseyStudio?.onTeamLoaded) {
+      window.ProJerseyStudio.onTeamLoaded(t);
+    }
     renderTeamRosterList();
   } catch (err) {
     showToast("Team load failed: " + err.message);
@@ -1294,8 +1310,9 @@ async function loadTeamStudioDetails(tid) {
 
 function renderTeamRosterList() {
   const list = $("teamRosterList");
+  if (!list) return;
   if (!state.teamDetails) {
-    list.innerHTML = `<div class="hint">Scan a roster to manage team players.</div>`;
+    list.innerHTML = `<div class="hint">Scan a roster to manage team players &amp; Starting 5.</div>`;
     return;
   }
   const posLabels = ["PG", "SG", "SF", "PF", "C"];
@@ -1306,16 +1323,45 @@ function renderTeamRosterList() {
   }).filter(Boolean);
   const combined = [...current, ...added];
 
-  list.innerHTML = combined.map((p) => `
+  // Track interactive Starting 5 list
+  let starters = Array.isArray(state.pendingStarterPids)
+    ? state.pendingStarterPids.filter((pid) => combined.some((p) => p.pid === pid))
+    : current.filter((p) => p.is_starter).sort((a, b) => (a.starter_slot ?? 9) - (b.starter_slot ?? 9)).map((p) => p.pid);
+  if (starters.length > 5) starters = starters.slice(0, 5);
+
+  const ordered = [
+    ...starters.map((pid) => combined.find((p) => p.pid === pid)).filter(Boolean),
+    ...combined.filter((p) => !starters.includes(p.pid)),
+  ];
+
+  list.innerHTML = ordered.map((p) => {
+    const sIdx = starters.indexOf(p.pid);
+    const isStart = sIdx >= 0;
+    return `
     <div class="roster-row">
       <div class="roster-row-left">
-        <span class="${p.is_starter ? "starter-tag" : "bench-tag"}">${p.is_starter ? `START ${posLabels[p.starter_slot] || ""}` : (p.pendingAdd ? "+ ADD" : "BENCH")}</span>
-        <strong>${p.name}</strong>
+        <span class="${isStart ? "starter-tag" : "bench-tag"}">${isStart ? `START ${posLabels[sIdx] || ""}` : (p.pendingAdd ? "+ ADD" : "BENCH")}</span>
+        <strong>${escapeHtml(p.name)}</strong>
         <small style="color:var(--muted);">#${p.jersey} • ${p.pos}</small>
       </div>
-      <button class="btn-danger-sm" data-rem-pid="${p.pid}" data-pending="${p.pendingAdd ? "1" : "0"}">${p.pendingAdd ? "Undo" : "Release"}</button>
-    </div>
-  `).join("");
+      <div style="display:flex; gap:5px; align-items:center;">
+        ${!isStart ? `<button class="starter-promote-btn" data-promote-pid="${p.pid}" title="Promote to Starting 5">★ Start</button>` : ""}
+        <button class="btn-danger-sm" data-rem-pid="${p.pid}" data-pending="${p.pendingAdd ? "1" : "0"}">${p.pendingAdd ? "Undo" : "Release"}</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  list.querySelectorAll("[data-promote-pid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pid = parseInt(btn.dataset.promotePid, 10);
+      const next = [...starters];
+      if (next.length >= 5) next.pop();
+      next.unshift(pid);
+      state.pendingStarterPids = next;
+      renderTeamRosterList();
+      showToast("Updated Starting 5 — click Save Team to write to .ROS!");
+    });
+  });
 
   list.querySelectorAll("[data-rem-pid]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1328,6 +1374,9 @@ function renderTeamRosterList() {
           return;
         }
         state.pendingRemovePids.push(pid);
+      }
+      if (Array.isArray(state.pendingStarterPids)) {
+        state.pendingStarterPids = state.pendingStarterPids.filter((x) => x !== pid);
       }
       renderTeamRosterList();
     });
@@ -1343,7 +1392,7 @@ function renderTeamAddPlayerDropdown(query) {
   }
   box.innerHTML = matches.map((p) => `
     <div class="search-item" data-add-pid="${p.pid}">
-      <div><strong>${p.name}</strong> <small>(${p.pos} #${p.jersey} • ${p.team_label})</small></div>
+      <div><strong>${escapeHtml(p.name)}</strong> <small>(${p.pos} #${p.jersey} • ${escapeHtml(p.team_label)})</small></div>
       <span class="badge">+ Draft</span>
     </div>
   `).join("");
@@ -1371,6 +1420,9 @@ async function saveTeamStudioChanges() {
   btn.textContent = "Saving Team to .ROS...";
   resBox.style.display = "none";
   try {
+    const starterPayload = (Array.isArray(state.pendingStarterPids) && state.pendingStarterPids.length === 5)
+      ? state.pendingStarterPids
+      : null;
     const res = await fetch("/api/save-team", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1384,6 +1436,7 @@ async function saveTeamStudioChanges() {
         color2: $("tsColor2Hex").value.trim(),
         add_player_pids: state.pendingAddPids,
         remove_player_pids: state.pendingRemovePids,
+        starter_pids: starterPayload,
       }),
     });
     const data = await res.json();
@@ -1392,10 +1445,11 @@ async function saveTeamStudioChanges() {
     state.teamDetails = data.team;
     state.pendingAddPids = [];
     state.pendingRemovePids = [];
+    state.pendingStarterPids = null;
     renderTeamRosterList();
 
     resBox.className = "result-box result-ok";
-    resBox.innerHTML = `<strong>✅ Team Saved to Roster1.ROS!</strong><br/>• ${data.team.city} ${data.team.name} (${data.team.abbr}) • Colors: <code>${data.team.color1}</code> / <code>${data.team.color2}</code> • ${data.team.roster.length} players<br/>• Backup: <code>${data.roster.backup_path || "N/A"}</code>`;
+    resBox.innerHTML = `<strong>✅ Team Saved to Roster1.ROS!</strong><br/>• ${escapeHtml(data.team.city)} ${escapeHtml(data.team.name)} (${escapeHtml(data.team.abbr)}) • Colors: <code>${data.team.color1}</code> / <code>${data.team.color2}</code> • ${data.team.roster.length} players<br/>• Backup: <code>${data.roster.backup_path || "N/A"}</code>`;
     resBox.style.display = "block";
     showToast("Team saved to .ROS!");
     await scanFolders();
@@ -1405,251 +1459,32 @@ async function saveTeamStudioChanges() {
     resBox.style.display = "block";
   } finally {
     btn.disabled = false;
-    btn.textContent = "💾 Save Team Name, Colors & Roster to .ROS";
+    btn.textContent = "💾 Save Team Info, Colors & Lineup to .ROS";
   }
 }
 
 function syncJerseyWithTeamColors(notify = true) {
-  const c1 = $("tsColor1Input").value || "#1c3e56";
-  const c2 = $("tsColor2Input").value || "#fcb654";
-  state.jerseys.home.base = "#f8fafc";
-  state.jerseys.home.accent = c1;
-  state.jerseys.home.trim = c2;
-  state.jerseys.home.text = c1;
-  state.jerseys.away.base = c1;
-  state.jerseys.away.accent = c2;
-  state.jerseys.away.trim = "#f8fafc";
-  state.jerseys.away.text = c2;
-  loadJerseyControlsToUI();
-  drawJerseyCanvas();
-  if (notify) showToast("Synced Home & Away jerseys with team colors!");
+  if (window.ProJerseyStudio?.syncWithTeamColors) {
+    window.ProJerseyStudio.syncWithTeamColors(notify);
+  }
 }
 
 function loadJerseyControlsToUI() {
-  const j = state.jerseys[state.jerseyView];
-  $("jBaseColor").value = j.base;
-  $("jAccentColor").value = j.accent;
-  $("jTrimColor").value = j.trim;
-  $("jTextColor").value = j.text;
-  $("jPatternSelect").value = j.pattern;
-  $("jWordmarkInput").value = j.wordmark;
-  $("jNumberInput").value = j.number;
-  $("jLogoPlaceSelect").value = j.logoPlace;
+  if (window.ProJerseyStudio?.loadControlsToUI) {
+    window.ProJerseyStudio.loadControlsToUI();
+  }
 }
 
 function readJerseyControlsFromUI() {
-  const j = state.jerseys[state.jerseyView];
-  j.base = $("jBaseColor").value;
-  j.accent = $("jAccentColor").value;
-  j.trim = $("jTrimColor").value;
-  j.text = $("jTextColor").value;
-  j.pattern = $("jPatternSelect").value;
-  j.wordmark = $("jWordmarkInput").value.toUpperCase();
-  j.number = $("jNumberInput").value;
-  j.logoPlace = $("jLogoPlaceSelect").value;
-  drawJerseyCanvas();
+  if (window.ProJerseyStudio?.readControlsFromUI) {
+    window.ProJerseyStudio.readControlsFromUI();
+  }
 }
 
 function drawJerseyCanvas(viewOverride = null) {
-  const canvas = $("jerseyCanvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
-  const j = state.jerseys[viewOverride || state.jerseyView];
-
-  ctx.clearRect(0, 0, W, H);
-  // Subtle stadium vignette
-  const bg = ctx.createRadialGradient(W / 2, H * 0.35, 30, W / 2, H * 0.45, 340);
-  bg.addColorStop(0, "#1f2c44");
-  bg.addColorStop(1, "#0a0f18");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  // Label badge
-  ctx.fillStyle = "rgba(255,255,255,0.65)";
-  ctx.font = "bold 12px Segoe UI, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText((viewOverride || state.jerseyView).toUpperCase() + " UNIFORM", 16, 26);
-
-  // Jersey Torso Path
-  const drawTorsoPath = () => {
-    ctx.beginPath();
-    ctx.moveTo(148, 42); // left shoulder outer
-    ctx.lineTo(188, 42); // left neck
-    ctx.quadraticCurveTo(230, 108, 272, 42); // V-neck curve
-    ctx.lineTo(312, 42); // right shoulder outer
-    ctx.quadraticCurveTo(316, 128, 348, 152); // right armhole
-    ctx.lineTo(340, 326); // right hem
-    ctx.lineTo(120, 326); // left hem
-    ctx.lineTo(112, 152); // left armhole bottom
-    ctx.quadraticCurveTo(144, 128, 148, 42);
-    ctx.closePath();
-  };
-
-  // Fill jersey base & clip patterns inside torso
-  ctx.save();
-  drawTorsoPath();
-  ctx.fillStyle = j.base;
-  ctx.fill();
-  ctx.clip();
-
-  if (j.pattern === "side_panels") {
-    ctx.fillStyle = j.accent;
-    ctx.fillRect(108, 142, 34, 190);
-    ctx.fillRect(318, 142, 34, 190);
-    ctx.fillStyle = j.trim;
-    ctx.fillRect(142, 142, 5, 190);
-    ctx.fillRect(313, 142, 5, 190);
-  } else if (j.pattern === "pinstripes") {
-    ctx.fillStyle = j.accent;
-    ctx.globalAlpha = 0.45;
-    for (let x = 122; x <= 340; x += 14) {
-      ctx.fillRect(x, 38, 2.5, 295);
-    }
-    ctx.globalAlpha = 1;
-  } else if (j.pattern === "chest_band") {
-    ctx.fillStyle = j.accent;
-    ctx.fillRect(108, 118, 250, 56);
-    ctx.fillStyle = j.trim;
-    ctx.fillRect(108, 114, 250, 5);
-    ctx.fillRect(108, 174, 250, 5);
-  } else if (j.pattern === "chevron") {
-    ctx.fillStyle = j.accent;
-    ctx.beginPath();
-    ctx.moveTo(108, 128);
-    ctx.lineTo(230, 192);
-    ctx.lineTo(352, 128);
-    ctx.lineTo(352, 162);
-    ctx.lineTo(230, 226);
-    ctx.lineTo(108, 162);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = j.trim;
-    ctx.lineWidth = 4;
-    ctx.stroke();
+  if (window.ProJerseyStudio?.draw2d) {
+    window.ProJerseyStudio.draw2d(viewOverride);
   }
-
-  // Soft fabric shading overlay
-  const shade = ctx.createLinearGradient(112, 0, 348, 0);
-  shade.addColorStop(0, "rgba(0,0,0,0.22)");
-  shade.addColorStop(0.25, "rgba(255,255,255,0.06)");
-  shade.addColorStop(0.75, "rgba(255,255,255,0.04)");
-  shade.addColorStop(1, "rgba(0,0,0,0.24)");
-  ctx.fillStyle = shade;
-  ctx.fillRect(108, 38, 250, 295);
-  ctx.restore();
-
-  // Jersey Collar & Armhole Trim
-  ctx.save();
-  drawTorsoPath();
-  ctx.strokeStyle = "rgba(0,0,0,0.35)";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  ctx.strokeStyle = j.trim;
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(186, 43);
-  ctx.quadraticCurveTo(230, 111, 274, 43);
-  ctx.stroke();
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(148, 43);
-  ctx.quadraticCurveTo(144, 128, 114, 152);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(312, 43);
-  ctx.quadraticCurveTo(316, 128, 346, 152);
-  ctx.stroke();
-  ctx.restore();
-
-  // Chest Wordmark & Number
-  ctx.save();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const word = j.wordmark || "TEAM";
-  ctx.font = `900 ${word.length > 9 ? 22 : 28}px Impact, "Arial Black", sans-serif`;
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = j.trim;
-  ctx.strokeText(word, 230, 146);
-  ctx.fillStyle = j.text;
-  ctx.fillText(word, 230, 146);
-
-  if (state.teamLogoImgObj && j.logoPlace === "chest_center") {
-    ctx.drawImage(state.teamLogoImgObj, 200, 174, 60, 60);
-    ctx.font = '900 54px Impact, "Arial Black", sans-serif';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = j.trim;
-    ctx.strokeText(j.number || "23", 230, 274);
-    ctx.fillStyle = j.text;
-    ctx.fillText(j.number || "23", 230, 274);
-  } else {
-    if (state.teamLogoImgObj && j.logoPlace === "left_chest") {
-      ctx.drawImage(state.teamLogoImgObj, 268, 92, 34, 34);
-    }
-    ctx.font = '900 76px Impact, "Arial Black", sans-serif';
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = j.trim;
-    ctx.strokeText(j.number || "23", 230, 235);
-    ctx.fillStyle = j.text;
-    ctx.fillText(j.number || "23", 230, 235);
-  }
-  ctx.restore();
-
-  // Matching Shorts below jersey
-  const drawShortsPath = () => {
-    ctx.beginPath();
-    ctx.moveTo(124, 342);
-    ctx.lineTo(336, 342);
-    ctx.lineTo(354, 492);
-    ctx.lineTo(244, 492);
-    ctx.lineTo(230, 428);
-    ctx.lineTo(216, 492);
-    ctx.lineTo(106, 492);
-    ctx.closePath();
-  };
-
-  ctx.save();
-  drawShortsPath();
-  ctx.fillStyle = j.base;
-  ctx.fill();
-  ctx.clip();
-
-  // Waistband
-  ctx.fillStyle = j.accent;
-  ctx.fillRect(100, 342, 260, 20);
-  ctx.fillStyle = j.trim;
-  ctx.fillRect(100, 362, 260, 5);
-
-  if (j.pattern === "side_panels" || j.pattern === "chevron") {
-    ctx.fillStyle = j.accent;
-    ctx.fillRect(104, 367, 26, 130);
-    ctx.fillRect(330, 367, 26, 130);
-  } else if (j.pattern === "pinstripes") {
-    ctx.fillStyle = j.accent;
-    ctx.globalAlpha = 0.45;
-    for (let x = 114; x <= 350; x += 14) {
-      ctx.fillRect(x, 367, 2.5, 130);
-    }
-    ctx.globalAlpha = 1;
-  }
-  // Hem trim
-  ctx.fillStyle = j.trim;
-  ctx.fillRect(100, 484, 260, 8);
-  ctx.restore();
-
-  ctx.save();
-  drawShortsPath();
-  ctx.strokeStyle = "rgba(0,0,0,0.35)";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  if (state.teamLogoImgObj && j.logoPlace !== "none") {
-    ctx.drawImage(state.teamLogoImgObj, 294, 422, 34, 34);
-    ctx.drawImage(state.teamLogoImgObj, 132, 422, 34, 34);
-  }
-  ctx.restore();
 }
 
 function handleLogoUpload(file) {
@@ -1663,7 +1498,11 @@ function handleLogoUpload(file) {
     const img = new Image();
     img.onload = () => {
       state.teamLogoImgObj = img;
-      drawJerseyCanvas();
+      if (window.ProJerseyStudio?.onLogoUpdated) {
+        window.ProJerseyStudio.onLogoUpdated();
+      } else {
+        drawJerseyCanvas();
+      }
     };
     img.src = reader.result;
   };
@@ -1671,90 +1510,14 @@ function handleLogoUpload(file) {
 }
 
 async function saveTeamDesignAssets() {
-  const tid = state.teamDetails ? state.teamDetails.tid : 34;
-  const curView = state.jerseyView;
-  drawJerseyCanvas("home");
-  const homePng = $("jerseyCanvas").toDataURL("image/png");
-  drawJerseyCanvas("away");
-  const awayPng = $("jerseyCanvas").toDataURL("image/png");
-  drawJerseyCanvas(curView);
-
-  try {
-    const res = await fetch("/api/save-team-design", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tid,
-        logo_png: state.teamLogoDataUrl,
-        home_jersey_png: homePng,
-        away_jersey_png: awayPng,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error || "Save failed");
-    $("designSaveNote").innerHTML = `✅ Saved designs to <code>${data.export_dir}</code> (${data.files.length} PNGs).`;
-    showToast("Saved custom Logo & Home/Away Jersey PNGs!");
-  } catch (err) {
-    showToast("Design export failed: " + err.message);
+  if (window.ProJerseyStudio?.savePreviewPngs) {
+    return window.ProJerseyStudio.savePreviewPngs();
   }
 }
 
 async function importTeamArtToGame() {
-  if (!state.teamDetails) {
-    showToast("Scan your game folder & roster first!");
-    return;
-  }
-  const btn = $("importTeamArtBtn");
-  const resBox = $("teamArtResultBox");
-  btn.disabled = true;
-  btn.textContent = "Packing Jerseys & Logos into NBA 2K14 (with Backups)...";
-  resBox.style.display = "none";
-  try {
-    const res = await fetch("/api/import-team-art", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        game_dir: $("gameDirInput").value.trim(),
-        ros_path: $("rosPathInput").value.trim(),
-        tid: state.teamDetails.tid,
-        art_id: state.teamDetails.art_id,
-        city: $("tsCityInput").value.trim(),
-        name: $("tsNameInput").value.trim(),
-        abbr: $("tsAbbrInput").value.trim(),
-        logo_png: state.teamLogoDataUrl || state.teamDetails.current_logo_png || null,
-        home_design: state.jerseys.home,
-        away_design: state.jerseys.away,
-        patch_home: $("patchHomeCheck").checked,
-        patch_away: $("patchAwayCheck").checked,
-        patch_logos: $("patchLogosCheck").checked && Boolean(state.teamLogoDataUrl),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error || "Team art import failed");
-
-    const lines = [];
-    if (data.home_jersey) lines.push(`• Home Jersey patched: <code>${data.home_jersey.iff_path}</code>`);
-    if (data.away_jersey) lines.push(`• Away Jersey patched: <code>${data.away_jersey.iff_path}</code>`);
-    if (data.logos && data.logos.length > 0) {
-      lines.push(`• Custom Logo patched into <strong>${data.logos.length}</strong> archive(s): ${data.logos.map((l) => `<code>${l.archive}</code> (${l.size})`).join(", ")}`);
-    } else if ($("patchLogosCheck").checked && !state.teamLogoDataUrl) {
-      lines.push(`• Logo archives skipped (upload a custom PNG logo to replace the team logo).`);
-    }
-    if (data.warnings && data.warnings.length > 0) {
-      lines.push(`• Note: ${data.warnings.join(" ")}`);
-    }
-
-    resBox.className = "result-box result-ok";
-    resBox.innerHTML = `<strong>✅ Imported Custom Team Art into NBA 2K14!</strong><br/>${lines.join("<br/>")}<br/><small style="color:#bbf7d0;">Safety backups were created automatically next to every patched file.</small>`;
-    resBox.style.display = "block";
-    showToast("Jerseys & Logos imported into NBA 2K14!");
-  } catch (err) {
-    resBox.className = "result-box result-err";
-    resBox.innerHTML = `<strong>❌ Team Art Import Failed:</strong> ${err.message}`;
-    resBox.style.display = "block";
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "🏀 IMPORT LOGO & JERSEYS TO NBA 2K14";
+  if (window.ProJerseyStudio?.importToGame) {
+    return window.ProJerseyStudio.importToGame();
   }
 }
 
@@ -2644,45 +2407,30 @@ function setupEventListeners() {
   $("clearAnimHotZonesBtn").addEventListener("click", () => { state.animHotZones = { pid: null, label: "Default (Kobe Bryant)" }; updateAnimLabels(); });
 
   // Team Studio listeners
-  $("teamStudioSelect").addEventListener("change", (e) => loadTeamStudioDetails(parseInt(e.target.value, 10)));
-  $("tsColor1Input").addEventListener("input", (e) => { $("tsColor1Hex").value = e.target.value; });
-  $("tsColor1Hex").addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) $("tsColor1Input").value = e.target.value; });
-  $("tsColor2Input").addEventListener("input", (e) => { $("tsColor2Hex").value = e.target.value; });
-  $("tsColor2Hex").addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) $("tsColor2Input").value = e.target.value; });
-  $("teamAddPlayerSearch").addEventListener("input", (e) => renderTeamAddPlayerDropdown(e.target.value));
-  $("saveTeamBtn").addEventListener("click", saveTeamStudioChanges);
+  if ($("tsRescanBtn")) $("tsRescanBtn").addEventListener("click", scanFolders);
+  if ($("teamStudioSelect")) $("teamStudioSelect").addEventListener("change", (e) => loadTeamStudioDetails(parseInt(e.target.value, 10)));
+  if ($("tsColor1Input")) $("tsColor1Input").addEventListener("input", (e) => { $("tsColor1Hex").value = e.target.value; });
+  if ($("tsColor1Hex")) $("tsColor1Hex").addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) $("tsColor1Input").value = e.target.value; });
+  if ($("tsColor2Input")) $("tsColor2Input").addEventListener("input", (e) => { $("tsColor2Hex").value = e.target.value; });
+  if ($("tsColor2Hex")) $("tsColor2Hex").addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) $("tsColor2Input").value = e.target.value; });
+  if ($("teamAddPlayerSearch")) $("teamAddPlayerSearch").addEventListener("input", (e) => renderTeamAddPlayerDropdown(e.target.value));
+  if ($("saveTeamBtn")) $("saveTeamBtn").addEventListener("click", saveTeamStudioChanges);
 
-  // Jersey & Logo Designer listeners
-  $("teamLogoInput").addEventListener("change", (e) => handleLogoUpload(e.target.files[0]));
-  $("jerseyViewHome").addEventListener("click", () => {
-    state.jerseyView = "home";
-    $("jerseyViewHome").classList.add("active");
-    $("jerseyViewAway").classList.remove("active");
-    loadJerseyControlsToUI();
-    drawJerseyCanvas();
-  });
-  $("jerseyViewAway").addEventListener("click", () => {
-    state.jerseyView = "away";
-    $("jerseyViewAway").classList.add("active");
-    $("jerseyViewHome").classList.remove("active");
-    loadJerseyControlsToUI();
-    drawJerseyCanvas();
-  });
-  for (const id of ["jBaseColor", "jAccentColor", "jTrimColor", "jTextColor", "jPatternSelect", "jWordmarkInput", "jNumberInput", "jLogoPlaceSelect"]) {
-    $(id).addEventListener("input", readJerseyControlsFromUI);
-    $(id).addEventListener("change", readJerseyControlsFromUI);
-  }
-  $("syncTeamColorsBtn").addEventListener("click", () => syncJerseyWithTeamColors(true));
-  $("saveTeamDesignBtn").addEventListener("click", saveTeamDesignAssets);
-  $("importTeamArtBtn").addEventListener("click", importTeamArtToGame);
+  // Team Logo & Pro Jersey Studio listeners (full Pro Jersey controls initialized by jersey_studio.js)
+  if ($("teamLogoInput")) $("teamLogoInput").addEventListener("change", (e) => handleLogoUpload(e.target.files[0]));
+  if ($("syncTeamColorsBtn")) $("syncTeamColorsBtn").addEventListener("click", () => syncJerseyWithTeamColors(true));
+  if ($("saveTeamDesignBtn")) $("saveTeamDesignBtn").addEventListener("click", saveTeamDesignAssets);
+  if ($("importTeamArtBtn")) $("importTeamArtBtn").addEventListener("click", importTeamArtToGame);
   const logoDrop = $("logoDrop");
-  logoDrop.addEventListener("dragover", (e) => { e.preventDefault(); logoDrop.style.borderColor = "#38bdf8"; });
-  logoDrop.addEventListener("dragleave", () => { logoDrop.style.borderColor = ""; });
-  logoDrop.addEventListener("drop", (e) => {
-    e.preventDefault();
-    logoDrop.style.borderColor = "";
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) handleLogoUpload(e.dataTransfer.files[0]);
-  });
+  if (logoDrop) {
+    logoDrop.addEventListener("dragover", (e) => { e.preventDefault(); logoDrop.style.borderColor = "#38bdf8"; });
+    logoDrop.addEventListener("dragleave", () => { logoDrop.style.borderColor = ""; });
+    logoDrop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      logoDrop.style.borderColor = "";
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleLogoUpload(e.dataTransfer.files[0]);
+    });
+  }
 
   // Import Tab listeners
   document.querySelectorAll(".mode-card").forEach((card) => {
@@ -2881,7 +2629,7 @@ function switchWorkspacePage(pageName) {
     pg.classList.toggle("active", pg.id === `page-${pageName}`);
   });
 
-  // Keep game directory input synced between both workspaces
+  // Keep game directory input synced across all workspaces
   if (pageName === "jukebox") {
     if ($("gameDirInput") && $("jbGameDirInput") && $("gameDirInput").value.trim()) {
       $("jbGameDirInput").value = $("gameDirInput").value.trim();
@@ -2892,6 +2640,16 @@ function switchWorkspacePage(pageName) {
   } else if (pageName === "roster") {
     if ($("jbGameDirInput") && $("gameDirInput") && $("jbGameDirInput").value.trim()) {
       $("gameDirInput").value = $("jbGameDirInput").value.trim();
+    }
+  } else if (pageName === "teams") {
+    if ($("jbGameDirInput") && $("gameDirInput") && $("jbGameDirInput").value.trim()) {
+      $("gameDirInput").value = $("jbGameDirInput").value.trim();
+    }
+    if (!state.teamDetails && $("teamStudioSelect")?.value) {
+      loadTeamStudioDetails(parseInt($("teamStudioSelect").value, 10));
+    }
+    if (window.ProJerseyStudio?.onEnterPage) {
+      window.ProJerseyStudio.onEnterPage();
     }
   }
 }

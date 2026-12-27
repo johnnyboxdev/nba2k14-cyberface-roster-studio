@@ -56,9 +56,12 @@ from core.ros_engine import (
     RosterFile,
 )
 from core.team_art_engine import (
+    JERSEY_TEMPLATES,
     extract_current_team_logo,
+    generate_jersey_uv_template_zip,
     patch_all_logo_archives,
     patch_jersey_iff,
+    render_jersey_uv_textures,
 )
 
 APP_ROOT = Path(__file__).resolve().parent
@@ -330,6 +333,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._serve_file(WEB_DIR / "styles.css", "text/css; charset=utf-8")
         elif parsed.path == "/app.js":
             self._serve_file(WEB_DIR / "app.js", "application/javascript; charset=utf-8")
+        elif parsed.path == "/jersey_studio.js":
+            self._serve_file(WEB_DIR / "jersey_studio.js", "application/javascript; charset=utf-8")
         elif parsed.path == "/api/config":
             self._send_json({
                 "defaults": _default_paths(),
@@ -350,10 +355,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "hairstyle_bases": HAIRSTYLE_BASES,
                 "scalp_hairstyles": SCALP_HAIRSTYLES,
                 "hair_color_presets": HAIR_COLOR_PRESETS,
+                "jersey_templates": JERSEY_TEMPLATES,
                 "star_animation_shortcuts": STAR_ANIMATION_SHORTCUTS,
                 "uv_landmarks": UV_LANDMARKS,
                 "recommended_bases": RECOMMENDED_BASES,
             })
+        elif parsed.path == "/api/jersey/uv-template":
+            zbytes = generate_jersey_uv_template_zip()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="nba2k14_jersey_uv_templates.zip"')
+            self.send_header("Content-Length", str(len(zbytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(zbytes)
+        elif parsed.path == "/api/jersey/presets":
+            pdir = EXPORTS_DIR / "jersey_presets"
+            presets: list[dict[str, Any]] = []
+            if pdir.exists():
+                for fp in sorted(pdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+                    try:
+                        obj = json.loads(fp.read_text(encoding="utf-8"))
+                        presets.append({
+                            "id": fp.stem,
+                            "name": str(obj.get("name") or fp.stem),
+                            "home": obj.get("home") or {},
+                            "away": obj.get("away") or {},
+                            "alt": obj.get("alt") or {},
+                        })
+                    except Exception:
+                        continue
+            self._send_json({"ok": True, "presets": presets})
         elif parsed.path == "/api/jukebox/preview":
             qs = parse_qs(parsed.query)
             vault_id = qs.get("vault_id", [None])[0]
@@ -833,16 +865,23 @@ class StudioHandler(BaseHTTPRequestHandler):
                     return
                 rf = RosterFile.from_file(ros_path)
                 details = rf.read_team_details(tid)
+                art_id = int(details["art_id"])
                 home_p = game_dir / details["home_jersey_file"]
                 away_p = game_dir / details["away_jersey_file"]
+                alt_name = f"ux{art_id:03d}.iff"
+                if not (game_dir / alt_name).exists() and (game_dir / f"uy{art_id:03d}.iff").exists():
+                    alt_name = f"uy{art_id:03d}.iff"
+                alt_p = game_dir / alt_name
                 details["home_jersey_exists"] = home_p.exists()
                 details["away_jersey_exists"] = away_p.exists()
+                details["alt_jersey_file"] = alt_name
+                details["alt_jersey_exists"] = alt_p.exists()
                 logo_arcs = [
                     bn for bn in ("logos_large", "logos_medium", "logos_small", "logos_tiny")
                     if (game_dir / f"{bn}.iff").exists() and (game_dir / f"{bn}.cdf").exists()
                 ]
                 details["detected_logo_archives"] = logo_arcs
-                cur_logo = extract_current_team_logo(game_dir, details["art_id"]) if logo_arcs else None
+                cur_logo = extract_current_team_logo(game_dir, art_id) if logo_arcs else None
                 details["current_logo_png"] = _img_to_data_url(cur_logo) if cur_logo is not None else None
                 self._send_json({"ok": True, "team": details})
                 return
@@ -895,6 +934,61 @@ class StudioHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if parsed.path == "/api/jersey/preview-uv":
+                design = body.get("design") or {}
+                logo_img = _data_url_to_img(body["logo_png"]) if body.get("logo_png") else None
+                patch_imgs: dict[str, Image.Image] = {}
+                for k, v in (body.get("patch_images") or {}).items():
+                    if v:
+                        try:
+                            patch_imgs[str(k)] = _data_url_to_img(v)
+                        except Exception:
+                            pass
+                custom_top = _data_url_to_img(body["custom_top_png"]) if body.get("custom_top_png") else None
+                custom_shorts = _data_url_to_img(body["custom_shorts_png"]) if body.get("custom_shorts_png") else None
+                team_back_label = str(body.get("team_back_label") or "").strip()
+                gen = render_jersey_uv_textures(
+                    design=design,
+                    logo_img=logo_img,
+                    team_back_label=team_back_label,
+                    patch_images=patch_imgs,
+                    custom_top_img=custom_top,
+                    custom_shorts_img=custom_shorts,
+                )
+                # Return opaque RGB versions for crisp browser preview (so NBA 2K14's 164 matte alpha doesn't look faded!)
+                top_rgb = gen["jersey_diffuse"].convert("RGB")
+                shorts_rgb = gen["shorts_diffuse"].convert("RGB")
+                self._send_json({
+                    "ok": True,
+                    "jersey_diffuse_png": _img_to_data_url(top_rgb),
+                    "shorts_diffuse_png": _img_to_data_url(shorts_rgb),
+                })
+                return
+
+            if parsed.path == "/api/jersey/presets/save":
+                pname = str(body.get("name") or "Custom Uniform").strip()[:48]
+                slug = re.sub(r"[^A-Za-z0-9_-]+", "_", pname).strip("_").lower() or "custom_uniform"
+                pdir = EXPORTS_DIR / "jersey_presets"
+                pdir.mkdir(parents=True, exist_ok=True)
+                fp = pdir / f"{slug}.json"
+                payload = {
+                    "name": pname,
+                    "home": body.get("home") or {},
+                    "away": body.get("away") or {},
+                    "alt": body.get("alt") or {},
+                }
+                fp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                self._send_json({"ok": True, "id": slug, "name": pname})
+                return
+
+            if parsed.path == "/api/jersey/presets/delete":
+                pid_slug = re.sub(r"[^A-Za-z0-9_-]+", "", str(body.get("id") or ""))
+                fp = EXPORTS_DIR / "jersey_presets" / f"{pid_slug}.json"
+                if pid_slug and fp.exists():
+                    fp.unlink()
+                self._send_json({"ok": True})
+                return
+
             if parsed.path == "/api/import-team-art":
                 game_dir = Path(body.get("game_dir", ""))
                 ros_path = Path(body.get("ros_path", ""))
@@ -914,20 +1008,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                 art_id = int(art_id if art_id is not None else 70)
 
                 logo_img = _data_url_to_img(body["logo_png"]) if body.get("logo_png") else None
+                patch_imgs: dict[str, Image.Image] = {}
+                for k, v in (body.get("patch_images") or {}).items():
+                    if v:
+                        try:
+                            patch_imgs[str(k)] = _data_url_to_img(v)
+                        except Exception:
+                            pass
+
+                def _opt_img(d: dict[str, Any], key: str) -> Image.Image | None:
+                    raw = d.get(key)
+                    return _data_url_to_img(raw) if raw else None
+
                 patched_home = None
                 patched_away = None
+                patched_alt = None
                 patched_logos: list[dict[str, Any]] = []
                 warnings: list[str] = []
 
                 if body.get("patch_home", True):
                     home_p = game_dir / f"uh{art_id:03d}.iff"
                     if home_p.exists():
+                        h_des = body.get("home_design", {}) or {}
                         patched_home = patch_jersey_iff(
                             home_p,
-                            design=body.get("home_design", {}),
+                            design=h_des,
                             logo_img=logo_img,
                             team_back_label=team_back_label,
                             make_backup=True,
+                            patch_images=patch_imgs,
+                            custom_top_img=_opt_img(h_des, "custom_top_png"),
+                            custom_shorts_img=_opt_img(h_des, "custom_shorts_png"),
                         )
                     else:
                         warnings.append(f"Home jersey file {home_p.name} not found in game folder.")
@@ -935,22 +1046,46 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if body.get("patch_away", True):
                     away_p = game_dir / f"ua{art_id:03d}.iff"
                     if away_p.exists():
+                        a_des = body.get("away_design", {}) or {}
                         patched_away = patch_jersey_iff(
                             away_p,
-                            design=body.get("away_design", {}),
+                            design=a_des,
                             logo_img=logo_img,
                             team_back_label=team_back_label,
                             make_backup=True,
+                            patch_images=patch_imgs,
+                            custom_top_img=_opt_img(a_des, "custom_top_png"),
+                            custom_shorts_img=_opt_img(a_des, "custom_shorts_png"),
                         )
                     else:
                         warnings.append(f"Away jersey file {away_p.name} not found in game folder.")
+
+                if body.get("patch_alt", False):
+                    alt_fname = str(body.get("alt_jersey_file") or f"ux{art_id:03d}.iff")
+                    alt_p = game_dir / alt_fname
+                    if not alt_p.exists() and (game_dir / f"uy{art_id:03d}.iff").exists():
+                        alt_p = game_dir / f"uy{art_id:03d}.iff"
+                    if alt_p.exists():
+                        x_des = body.get("alt_design", {}) or {}
+                        patched_alt = patch_jersey_iff(
+                            alt_p,
+                            design=x_des,
+                            logo_img=logo_img,
+                            team_back_label=team_back_label,
+                            make_backup=True,
+                            patch_images=patch_imgs,
+                            custom_top_img=_opt_img(x_des, "custom_top_png"),
+                            custom_shorts_img=_opt_img(x_des, "custom_shorts_png"),
+                        )
+                    else:
+                        warnings.append(f"Alternate jersey file {alt_p.name} not found for this team slot.")
 
                 if body.get("patch_logos", True) and logo_img is not None:
                     patched_logos = patch_all_logo_archives(game_dir, art_id, logo_img, make_backup=True)
                     if not patched_logos:
                         warnings.append(f"No logos_*.iff/.cdf archives found with slot logo{art_id:03d}.")
 
-                if not (patched_home or patched_away or patched_logos):
+                if not (patched_home or patched_away or patched_alt or patched_logos):
                     self._send_json({
                         "error": "Nothing was patched. " + (" ".join(warnings) or "Check that your jersey/logo files exist in the NBA 2K14 folder."),
                     }, status=400)
@@ -961,6 +1096,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "art_id": art_id,
                     "home_jersey": patched_home,
                     "away_jersey": patched_away,
+                    "alt_jersey": patched_alt,
                     "logos": patched_logos,
                     "warnings": warnings,
                 })
@@ -975,6 +1111,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     ("logo_png", "team_logo.png"),
                     ("home_jersey_png", "jersey_home_preview.png"),
                     ("away_jersey_png", "jersey_away_preview.png"),
+                    ("alt_jersey_png", "jersey_alt_preview.png"),
                 ):
                     b64 = body.get(key)
                     if b64:

@@ -1552,6 +1552,287 @@ input[type="color"] {
   margin-top: 2px;
 }
 
+/* ============================================================================
+   PRO TEAM & JERSEY STUDIO (Dedicated Workspace Page)
+   ============================================================================ */
+.pro-team-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 0.9fr) minmax(560px, 1.45fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pro-template-strip {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pro-template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pro-strip-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pro-template-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pro-tpl-btn {
+  background: #131c2e;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.14s ease;
+}
+
+.pro-tpl-btn:hover {
+  border-color: var(--accent-2);
+  background: #1a2740;
+}
+
+.pro-tpl-btn.active {
+  border-color: var(--accent);
+  background: rgba(249, 115, 22, 0.16);
+}
+
+.pro-tpl-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  display: inline-block;
+}
+
+.pro-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.18);
+}
+
+.pro-preset-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pro-viewport-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pro-viewport-stage {
+  margin-top: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 25%, #172136 0%, #090d16 100%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#jerseyCanvas,
+#jersey3dCanvas {
+  width: 100%;
+  max-width: 760px;
+  height: auto;
+  display: block;
+  cursor: grab;
+}
+
+#jerseyCanvas:active,
+#jersey3dCanvas:active {
+  cursor: grabbing;
+}
+
+.jersey-3d-overlay {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.jersey-3d-overlay span {
+  background: rgba(9, 13, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.jersey-3d-overlay button {
+  pointer-events: auto;
+}
+
+.pro-uv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.pro-uv-grid img {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #0b101b;
+  display: block;
+}
+
+.pro-uv-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.pro-jtab-panel {
+  display: none;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(13, 19, 31, 0.72);
+}
+
+.pro-jtab-panel.active {
+  display: block;
+}
+
+.pro-color-row-5 {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pro-color-row-5 input[type="color"] {
+  width: 100%;
+  height: 36px;
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.pro-patches-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.pro-patch-card {
+  background: #0f172a;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  transition: border-color 0.14s ease;
+}
+
+.pro-patch-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.3);
+}
+
+.pro-patch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pro-patch-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.pro-patch-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pro-patch-sliders input[type="range"] {
+  width: 100%;
+}
+
+.pro-custom-uv-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pro-uv-upload-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: #0f172a;
+  display: flex;
+  flex-direction: column;
+}
+
+.pro-import-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.starter-promote-btn {
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  color: #fde047;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.starter-promote-btn:hover {
+  background: rgba(250, 204, 21, 0.25);
+}
+
 @media (max-width: 1140px) {
   .app-shell { flex-direction: column; }
   .app-sidebar {
@@ -1563,12 +1844,13 @@ input[type="color"] {
     padding: 10px 16px;
   }
   .sidebar-brand { margin-bottom: 8px; padding-bottom: 8px; }
-  .sidebar-nav { flex-direction: row; }
+  .sidebar-nav { flex-direction: row; flex-wrap: wrap; }
   .sidebar-footer { display: none; }
   .jb-player-bar { left: 0; }
-  .paths-bar, .jukebox-paths-bar, .face-grid, .bio-grid, .import-grid, .mode-cards, .dna-clone-grid, .team-studio-grid, .jersey-designer-layout, .jukebox-grid {
+  .paths-bar, .jukebox-paths-bar, .face-grid, .bio-grid, .import-grid, .mode-cards, .dna-clone-grid, .team-studio-grid, .pro-team-grid, .jersey-designer-layout, .jukebox-grid, .pro-patches-grid, .pro-uv-grid {
     grid-template-columns: 1fr;
   }
+  .pro-color-row-5 { grid-template-columns: repeat(3, 1fr); }
   .dunk-slots-grid { grid-template-columns: repeat(3, 1fr); }
   .sig-slots-bar { grid-template-columns: repeat(2, 1fr); }
   .sig-skills-grid { grid-template-columns: 1fr; }

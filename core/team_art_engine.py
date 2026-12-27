@@ -17,15 +17,18 @@ Verified directly against retail NBA 2K14 PC files (uh070.iff, ua070.iff, logos_
 from __future__ import annotations
 
 import binascii
+import io
+import math
 import os
 import shutil
 import struct
+import zipfile
 import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from .dxt import decode_dxt_surface, encode_dxt_mipchain
 from .iff_engine import TYPE_TXTR, CyberfaceIff, IffTexture
@@ -279,40 +282,606 @@ def extract_current_team_logo(game_dir: Path, art_id: int) -> Image.Image | None
 
 
 # =============================================================================
-# 2. JERSEY UV TEXTURE GENERATOR & .IFF PATCHER (uhXXX.iff / uaXXX.iff)
+# 2. PRO JERSEY UV TEXTURE GENERATOR & .IFF PATCHER (uhXXX / uaXXX / uxXXX)
 # =============================================================================
 
-def _apply_mesh_texture(img: Image.Image, strength: int = 7) -> Image.Image:
-    """Add subtle athletic basketball mesh micro-texture so solid fabrics look woven in-game."""
+JERSEY_TEMPLATES: list[dict[str, Any]] = [
+    {
+        "id": "shohoku",
+        "name": "Shohoku Classic",
+        "tag": "Anime / 90s Bulls",
+        "desc": "Iconic Slam Dunk crimson red & crisp white home/away with triple-stripe collar & armholes and arched bold typography.",
+        "home": {
+            "base": "#f8fafc",
+            "base2": "#e2e8f0",
+            "accent": "#c8102e",
+            "trim": "#c8102e",
+            "trim2": "#111318",
+            "text": "#c8102e",
+            "outline1": "#111318",
+            "outline2": "#ffffff",
+            "pattern": "shohoku_classic",
+            "collar_style": "triple_stripe",
+            "shorts_style": "classic_stripe",
+            "wordmark": "SHOHOKU",
+            "wordmark_style": "arched",
+            "wordmark_font": "athletic_block",
+            "wordmark_size": 1.05,
+            "wordmark_y": 0,
+            "wordmark_outline": "double",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 7,
+            "fresh_normal": True,
+            "number": "10",
+            "preview_name": "SAKURAGI",
+        },
+        "away": {
+            "base": "#c8102e",
+            "base2": "#9f0c24",
+            "accent": "#111318",
+            "trim": "#ffffff",
+            "trim2": "#111318",
+            "text": "#ffffff",
+            "outline1": "#111318",
+            "outline2": "#c8102e",
+            "pattern": "shohoku_classic",
+            "collar_style": "triple_stripe",
+            "shorts_style": "classic_stripe",
+            "wordmark": "SHOHOKU",
+            "wordmark_style": "arched",
+            "wordmark_font": "athletic_block",
+            "wordmark_size": 1.05,
+            "wordmark_y": 0,
+            "wordmark_outline": "double",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 7,
+            "fresh_normal": True,
+            "number": "10",
+            "preview_name": "SAKURAGI",
+        },
+    },
+    {
+        "id": "pba_sublimated",
+        "name": "PBA Sublimated Pro",
+        "tag": "Modern PBA",
+        "desc": "Modern Philippine league sublimated fade with sharp geometric side blades, shoulder sponsor slots, and slanted wordmark.",
+        "home": {
+            "base": "#f8fafc",
+            "base2": "#dbeafe",
+            "accent": "#b91c1c",
+            "trim": "#1d4ed8",
+            "trim2": "#f59e0b",
+            "text": "#1e3a8a",
+            "outline1": "#f59e0b",
+            "outline2": "#ffffff",
+            "pattern": "pba_sublimated",
+            "collar_style": "double_stripe",
+            "shorts_style": "pba_geometric",
+            "wordmark": "MANILA",
+            "wordmark_style": "slanted",
+            "wordmark_font": "condensed",
+            "wordmark_size": 1.08,
+            "wordmark_y": 2,
+            "wordmark_outline": "double",
+            "back_text": "PILIPINAS",
+            "show_back_text": True,
+            "fabric_mesh": 8,
+            "fresh_normal": True,
+            "number": "7",
+            "preview_name": "RAMOS",
+        },
+        "away": {
+            "base": "#1e3a8a",
+            "base2": "#091538",
+            "accent": "#dc2626",
+            "trim": "#f59e0b",
+            "trim2": "#ffffff",
+            "text": "#ffffff",
+            "outline1": "#f59e0b",
+            "outline2": "#091538",
+            "pattern": "pba_sublimated",
+            "collar_style": "double_stripe",
+            "shorts_style": "pba_geometric",
+            "wordmark": "MANILA",
+            "wordmark_style": "slanted",
+            "wordmark_font": "condensed",
+            "wordmark_size": 1.08,
+            "wordmark_y": 2,
+            "wordmark_outline": "double",
+            "back_text": "PILIPINAS",
+            "show_back_text": True,
+            "fabric_mesh": 8,
+            "fresh_normal": True,
+            "number": "7",
+            "preview_name": "RAMOS",
+        },
+    },
+    {
+        "id": "gilas",
+        "name": "Gilas Pilipinas",
+        "tag": "National Team",
+        "desc": "Royal blue & white national team uniform with rising Philippine sunburst rays, gold & crimson trim, and arched PILIPINAS.",
+        "home": {
+            "base": "#ffffff",
+            "base2": "#eff6ff",
+            "accent": "#0038a8",
+            "trim": "#ce1126",
+            "trim2": "#fcd116",
+            "text": "#0038a8",
+            "outline1": "#fcd116",
+            "outline2": "#ce1126",
+            "pattern": "gilas_rays",
+            "collar_style": "triple_stripe",
+            "shorts_style": "gilas_rays",
+            "wordmark": "PILIPINAS",
+            "wordmark_style": "arched",
+            "wordmark_font": "athletic_block",
+            "wordmark_size": 1.0,
+            "wordmark_y": -2,
+            "wordmark_outline": "double",
+            "back_text": "PUSO",
+            "show_back_text": True,
+            "fabric_mesh": 7,
+            "fresh_normal": True,
+            "number": "24",
+            "preview_name": "RAMOS",
+        },
+        "away": {
+            "base": "#0038a8",
+            "base2": "#001f66",
+            "accent": "#ce1126",
+            "trim": "#fcd116",
+            "trim2": "#ffffff",
+            "text": "#ffffff",
+            "outline1": "#fcd116",
+            "outline2": "#001f66",
+            "pattern": "gilas_rays",
+            "collar_style": "triple_stripe",
+            "shorts_style": "gilas_rays",
+            "wordmark": "PILIPINAS",
+            "wordmark_style": "arched",
+            "wordmark_font": "athletic_block",
+            "wordmark_size": 1.0,
+            "wordmark_y": -2,
+            "wordmark_outline": "double",
+            "back_text": "PUSO",
+            "show_back_text": True,
+            "fabric_mesh": 7,
+            "fresh_normal": True,
+            "number": "24",
+            "preview_name": "RAMOS",
+        },
+    },
+    {
+        "id": "retro_90s",
+        "name": "Retro 90s Pinstripe",
+        "tag": "90s Hardwood",
+        "desc": "Classic 90s pinstripes with bold diamond-cut shorts inserts, wishbone collar, and drop-shadow block lettering.",
+        "home": {
+            "base": "#f8fafc",
+            "base2": "#f1f5f9",
+            "accent": "#111827",
+            "trim": "#dc2626",
+            "trim2": "#111827",
+            "text": "#dc2626",
+            "outline1": "#111827",
+            "outline2": "#ffffff",
+            "pattern": "pinstripes",
+            "collar_style": "wishbone",
+            "shorts_style": "diamond_cut",
+            "wordmark": "KINGS",
+            "wordmark_style": "arched",
+            "wordmark_font": "classic_serif",
+            "wordmark_size": 1.08,
+            "wordmark_y": 0,
+            "wordmark_outline": "shadow",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 8,
+            "fresh_normal": True,
+            "number": "23",
+            "preview_name": "JORDAN",
+        },
+        "away": {
+            "base": "#111318",
+            "base2": "#1e222b",
+            "accent": "#dc2626",
+            "trim": "#dc2626",
+            "trim2": "#ffffff",
+            "text": "#ffffff",
+            "outline1": "#dc2626",
+            "outline2": "#111318",
+            "pattern": "pinstripes",
+            "collar_style": "wishbone",
+            "shorts_style": "diamond_cut",
+            "wordmark": "KINGS",
+            "wordmark_style": "arched",
+            "wordmark_font": "classic_serif",
+            "wordmark_size": 1.08,
+            "wordmark_y": 0,
+            "wordmark_outline": "shadow",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 8,
+            "fresh_normal": True,
+            "number": "23",
+            "preview_name": "JORDAN",
+        },
+    },
+    {
+        "id": "clean_modern",
+        "name": "Clean Modern Pro",
+        "tag": "Minimalist",
+        "desc": "Sleek modern arena uniform with smooth vertical fade, minimalist solid trim, and crisp bold sans typography.",
+        "home": {
+            "base": "#f8fafc",
+            "base2": "#e2e8f0",
+            "accent": "#0f766e",
+            "trim": "#0f766e",
+            "trim2": "#14b8a6",
+            "text": "#0f172a",
+            "outline1": "#14b8a6",
+            "outline2": "#ffffff",
+            "pattern": "side_panels",
+            "collar_style": "solid_trim",
+            "shorts_style": "minimal_trim",
+            "wordmark": "METRO",
+            "wordmark_style": "straight",
+            "wordmark_font": "bold_sans",
+            "wordmark_size": 1.0,
+            "wordmark_y": 0,
+            "wordmark_outline": "single",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 6,
+            "fresh_normal": True,
+            "number": "1",
+            "preview_name": "PLAYER",
+        },
+        "away": {
+            "base": "#0f172a",
+            "base2": "#134e4a",
+            "accent": "#14b8a6",
+            "trim": "#2dd4bf",
+            "trim2": "#0f172a",
+            "text": "#f8fafc",
+            "outline1": "#0f766e",
+            "outline2": "#0f172a",
+            "pattern": "vertical_fade",
+            "collar_style": "solid_trim",
+            "shorts_style": "minimal_trim",
+            "wordmark": "METRO",
+            "wordmark_style": "straight",
+            "wordmark_font": "bold_sans",
+            "wordmark_size": 1.0,
+            "wordmark_y": 0,
+            "wordmark_outline": "single",
+            "back_text": "",
+            "show_back_text": False,
+            "fabric_mesh": 6,
+            "fresh_normal": True,
+            "number": "1",
+            "preview_name": "PLAYER",
+        },
+    },
+]
+
+# Default patch coordinates in NBA 2K14 1024x512 UV space (top or shorts)
+DEFAULT_PATCH_ANCHORS: dict[str, dict[str, Any]] = {
+    "chest_logo": {"target": "top", "cx": 176, "cy": 168, "max_w": 196, "max_h": 112},
+    "left_shoulder": {"target": "top", "cx": 74, "cy": 112, "max_w": 64, "max_h": 64},
+    "right_shoulder": {"target": "top", "cx": 278, "cy": 112, "max_w": 64, "max_h": 64},
+    "back_neck": {"target": "top", "cx": 680, "cy": 54, "max_w": 56, "max_h": 44},
+    "shorts_left": {"target": "shorts", "cx": 367, "cy": 324, "max_w": 84, "max_h": 84},
+    "shorts_right": {"target": "shorts", "cx": 795, "cy": 324, "max_w": 84, "max_h": 84},
+}
+
+
+def _load_jersey_font(size: int, font_style: str = "athletic_block") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load an authentic athletic font matching the chosen jersey typography family."""
+    families: dict[str, list[str]] = {
+        "athletic_block": [
+            r"C:\Windows\Fonts\impact.ttf",
+            r"C:\Windows\Fonts\ariblk.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ],
+        "condensed": [
+            r"C:\Windows\Fonts\arialnb.ttf",
+            r"C:\Windows\Fonts\impact.ttf",
+            r"C:\Windows\Fonts\bahnschrift.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ],
+        "classic_serif": [
+            r"C:\Windows\Fonts\georgiab.ttf",
+            r"C:\Windows\Fonts\timesbd.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+        ],
+        "bold_sans": [
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\calibrib.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ],
+    }
+    candidates = families.get(font_style, families["athletic_block"]) + [
+        r"C:\Windows\Fonts\arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    for fp in candidates:
+        if os.path.exists(fp):
+            try:
+                return ImageFont.truetype(fp, max(8, int(size)))
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _make_gradient_bg(
+    w: int,
+    h: int,
+    c1: tuple[int, int, int],
+    c2: tuple[int, int, int],
+    alpha: int = 164,
+    vertical: bool = True,
+) -> Image.Image:
+    """Fast smooth 2-color sublimation gradient background using Pillow 1D ramp + resize."""
+    if c1 == c2:
+        return Image.new("RGBA", (w, h), (*c1, alpha))
+    steps = 128
+    if vertical:
+        ramp = Image.new("RGBA", (1, steps))
+        px = ramp.load()
+        for i in range(steps):
+            t = i / (steps - 1)
+            px[0, i] = (
+                int(round(c1[0] * (1 - t) + c2[0] * t)),
+                int(round(c1[1] * (1 - t) + c2[1] * t)),
+                int(round(c1[2] * (1 - t) + c2[2] * t)),
+                alpha,
+            )
+    else:
+        ramp = Image.new("RGBA", (steps, 1))
+        px = ramp.load()
+        for i in range(steps):
+            t = i / (steps - 1)
+            px[i, 0] = (
+                int(round(c1[0] * (1 - t) + c2[0] * t)),
+                int(round(c1[1] * (1 - t) + c2[1] * t)),
+                int(round(c1[2] * (1 - t) + c2[2] * t)),
+                alpha,
+            )
+    return ramp.resize((w, h), Image.Resampling.BILINEAR)
+
+
+def _apply_pro_micromesh(img: Image.Image, strength: int = 7) -> Image.Image:
+    """Fast, authentic basketball honeycomb micromesh pinhole fabric weave (preserves alpha!)."""
+    s = max(0, min(20, int(strength)))
+    if s <= 0:
+        return img.copy()
     w, h = img.size
-    out = img.copy()
-    px = out.load()
-    for y in range(0, h, 2):
-        shift = (y // 2) & 1
-        for x in range(shift, w, 4):
-            r, g, b, a = px[x, y]
-            px[x, y] = (max(0, r - strength), max(0, g - strength), max(0, b - strength), a)
-    return out
+    # Build tiny 4x4 athletic pinhole mesh tile and multiply cleanly in C via ImageChops
+    tile = Image.new("RGB", (4, 4), (255, 255, 255))
+    tpx = tile.load()
+    dark = max(180, 255 - s * 4)
+    mid = max(210, 255 - s * 2)
+    tpx[0, 0] = (dark, dark, dark)
+    tpx[1, 0] = (mid, mid, mid)
+    tpx[2, 2] = (dark, dark, dark)
+    tpx[3, 2] = (mid, mid, mid)
+    # Tile to full (w, h)
+    mesh = Image.new("RGB", (w, h))
+    # Doubling blit: 4x4 -> 64x64 -> full size in <2 ms
+    blk = Image.new("RGB", (64, 64))
+    for yy in range(0, 64, 4):
+        for xx in range(0, 64, 4):
+            blk.paste(tile, (xx, yy))
+    for yy in range(0, h, 64):
+        for xx in range(0, w, 64):
+            mesh.paste(blk, (xx, yy))
+
+    r, g, b, a = img.convert("RGBA").split()
+    rgb = Image.merge("RGB", (r, g, b))
+    woven = ImageChops.multiply(rgb, mesh)
+    wr, wg, wb = woven.split()
+    return Image.merge("RGBA", (wr, wg, wb, a))
 
 
-def _draw_outlined_text(
-    draw: ImageDraw.ImageDraw,
-    pos: tuple[int, int],
-    text: str,
-    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
-    fill: tuple[int, int, int, int],
-    outline: tuple[int, int, int, int],
-    stroke_w: int = 3,
-) -> None:
-    draw.text(
-        pos,
-        text,
-        font=font,
-        fill=fill,
-        anchor="mm",
-        stroke_width=stroke_w,
-        stroke_fill=outline,
+def _blend_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, float(t)))
+    return (
+        int(round(c1[0] * (1.0 - t) + c2[0] * t)),
+        int(round(c1[1] * (1.0 - t) + c2[1] * t)),
+        int(round(c1[2] * (1.0 - t) + c2[2] * t)),
     )
+
+
+def _draw_sunburst_rays(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    radius: int,
+    n_rays: int,
+    color: tuple[int, int, int, int],
+    clip_box: tuple[int, int, int, int],
+    start_deg: float = -165.0,
+    end_deg: float = -15.0,
+) -> None:
+    """Draw sharp Gilas Pilipinas / PBA sunburst rays inside a clipped panel."""
+    x0, y0, x1, y1 = clip_box
+    span = end_deg - start_deg
+    step = span / max(1, n_rays)
+    for i in range(n_rays):
+        a0 = math.radians(start_deg + i * step + step * 0.18)
+        a1 = math.radians(start_deg + i * step + step * 0.62)
+        p1 = (
+            max(x0, min(x1, int(round(cx + math.cos(a0) * radius)))),
+            max(y0, min(y1, int(round(cy + math.sin(a0) * radius)))),
+        )
+        p2 = (
+            max(x0, min(x1, int(round(cx + math.cos(a1) * radius)))),
+            max(y0, min(y1, int(round(cy + math.sin(a1) * radius)))),
+        )
+        draw.polygon([(cx, cy), p1, p2], fill=color)
+
+
+def _draw_collar_and_armholes(
+    jd: ImageDraw.ImageDraw,
+    collar_style: str,
+    trim1: tuple[int, int, int],
+    trim2: tuple[int, int, int],
+    accent: tuple[int, int, int],
+    trim_a: int = 192,
+) -> None:
+    """Draw collar & armhole ribbing along NBA 2K14's verified uh070/ua070 top strip (y=0..26)."""
+    # Regions: front/back collar (x=46..296 & 580..780), left/right armholes (x=330..528 & 820..1024)
+    bands = [(46, 296, 24), (330, 528, 22), (820, 1024, 22)]
+    for x0, x1, h_band in bands:
+        if collar_style == "triple_stripe":
+            # Authentic Shohoku / 90s Bulls 3-band knit rib: trim1 | trim2 | trim1
+            b1 = max(4, h_band // 3)
+            b2 = max(4, (h_band * 2) // 3)
+            jd.rectangle((x0, 0, x1, b1), fill=(*trim1, trim_a))
+            jd.rectangle((x0, b1, x1, b2), fill=(*trim2, trim_a))
+            jd.rectangle((x0, b2, x1, h_band), fill=(*trim1, trim_a))
+        elif collar_style == "double_stripe":
+            mid = h_band // 2
+            jd.rectangle((x0, 0, x1, mid), fill=(*trim1, trim_a))
+            jd.rectangle((x0, mid, x1, h_band), fill=(*trim2, trim_a))
+        elif collar_style == "wishbone":
+            jd.rectangle((x0, 0, x1, h_band - 5), fill=(*trim1, trim_a))
+            jd.rectangle((x0, h_band - 5, x1, h_band), fill=(*trim2, trim_a))
+        else:
+            # Clean modern solid knit collar
+            jd.rectangle((x0, 0, x1, h_band - 2), fill=(*trim1, trim_a))
+
+    if collar_style == "wishbone":
+        # Classic V / wishbone insert just below front neck center (x=176, y=24..58)
+        jd.polygon([(148, 24), (204, 24), (176, 62)], fill=(*trim1, trim_a))
+        jd.polygon([(156, 24), (196, 24), (176, 52)], fill=(*trim2, trim_a))
+
+
+def _draw_styled_wordmark(
+    canvas: Image.Image,
+    text: str,
+    cx: int,
+    cy: int,
+    max_width: int,
+    font_size: int,
+    font_style: str,
+    curve_style: str,
+    fill_rgb: tuple[int, int, int],
+    outline1_rgb: tuple[int, int, int],
+    outline2_rgb: tuple[int, int, int],
+    outline_mode: str = "double",
+    patch_alpha: int = 218,
+) -> None:
+    """
+    Render pro athletic jersey typography (arched / straight / slanted / wave) with
+    single outline, double tackle-twill outline, or drop shadow onto canvas cleanly.
+    """
+    txt = (text or "").strip().upper()
+    if not txt:
+        return
+
+    # Auto-fit font size so long city names never spill onto armholes
+    f_sz = max(16, int(round(font_size)))
+    font = _load_jersey_font(f_sz, font_style)
+    tmp_draw = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+    bbox = tmp_draw.textbbox((0, 0), txt, font=font, stroke_width=4)
+    tw = max(1, bbox[2] - bbox[0])
+    if tw > max_width:
+        f_sz = max(14, int(round(f_sz * (max_width / tw))))
+        font = _load_jersey_font(f_sz, font_style)
+
+    # Render each glyph onto a high-res transparent buffer for crisp arched/slanted placement
+    glyph_imgs: list[tuple[Image.Image, int]] = []
+    total_adv = 0
+    pad = 14
+    for ch in txt:
+        if ch == " ":
+            adv = max(8, f_sz // 3)
+            glyph_imgs.append((Image.new("RGBA", (adv, f_sz + pad * 2), (0, 0, 0, 0)), adv))
+            total_adv += adv
+            continue
+        gb = tmp_draw.textbbox((0, 0), ch, font=font, stroke_width=5)
+        gw = max(6, gb[2] - gb[0])
+        gh = max(10, gb[3] - gb[1])
+        cell_w = gw + pad * 2
+        cell_h = gh + pad * 2
+        cell = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(cell)
+        tx, ty = pad - gb[0], pad - gb[1]
+
+        if outline_mode == "shadow":
+            cd.text((tx + 4, ty + 4), ch, font=font, fill=(*outline1_rgb, 245))
+            cd.text((tx, ty), ch, font=font, fill=(*fill_rgb, 255), stroke_width=2, stroke_fill=(*outline1_rgb, 255))
+        elif outline_mode == "double":
+            cd.text((tx, ty), ch, font=font, fill=(*outline2_rgb, 255), stroke_width=5, stroke_fill=(*outline2_rgb, 255))
+            cd.text((tx, ty), ch, font=font, fill=(*outline1_rgb, 255), stroke_width=3, stroke_fill=(*outline1_rgb, 255))
+            cd.text((tx, ty), ch, font=font, fill=(*fill_rgb, 255))
+        elif outline_mode == "single":
+            cd.text((tx, ty), ch, font=font, fill=(*fill_rgb, 255), stroke_width=3, stroke_fill=(*outline1_rgb, 255))
+        else:
+            cd.text((tx, ty), ch, font=font, fill=(*fill_rgb, 255))
+
+        if curve_style == "slanted":
+            # Athletic forward italic shear
+            cell = cell.transform(
+                (cell_w + 14, cell_h),
+                Image.Transform.AFFINE,
+                (1.0, 0.22, -6.0, 0.0, 1.0, 0.0),
+                resample=Image.Resampling.BICUBIC,
+            )
+        adv = gw + max(1, f_sz // 24)
+        glyph_imgs.append((cell, adv))
+        total_adv += adv
+
+    # Composite glyphs onto a clean strip layer, then paste with NBA 2K14 twill specular alpha
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    cur_x = cx - total_adv / 2.0
+    half_span = max(1.0, total_adv / 2.0)
+
+    for g_img, adv in glyph_imgs:
+        gx_center = cur_x + adv / 2.0
+        norm = (gx_center - cx) / half_span  # -1..+1
+        dy = 0.0
+        angle = 0.0
+        if curve_style == "arched":
+            # Classic Shohoku / Bulls / Gilas upward chest arch
+            arch_lift = min(28.0, total_adv * 0.12)
+            dy = (norm * norm) * arch_lift - arch_lift * 0.45
+            angle = -norm * 14.0
+        elif curve_style == "wave":
+            dy = math.sin(norm * math.pi) * 10.0
+            angle = -math.cos(norm * math.pi) * 8.0
+        elif curve_style == "slanted":
+            dy = -norm * 7.0
+
+        placed = g_img.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True) if abs(angle) > 0.4 else g_img
+        px0 = int(round(gx_center - placed.width / 2.0))
+        py0 = int(round(cy + dy - placed.height / 2.0))
+        layer.alpha_composite(placed, (px0, py0))
+        cur_x += adv
+
+    # Composite RGB cleanly onto canvas and apply crisp twill specular alpha where opaque
+    l_alpha = layer.split()[3]
+    canvas.paste(layer, (0, 0), l_alpha)
+    bbox_l = l_alpha.getbbox()
+    if bbox_l:
+        cpx = canvas.load()
+        apx = l_alpha.load()
+        for yy in range(max(0, bbox_l[1]), min(canvas.height, bbox_l[3])):
+            for xx in range(max(0, bbox_l[0]), min(canvas.width, bbox_l[2])):
+                if apx[xx, yy] > 95:
+                    cr, cg, cb, _ = cpx[xx, yy]
+                    cpx[xx, yy] = (cr, cg, cb, patch_alpha)
 
 
 def _paste_logo_centered(
@@ -322,7 +891,7 @@ def _paste_logo_centered(
     cy: int,
     max_w: int,
     max_h: int,
-    target_alpha: int = 215,
+    target_alpha: int = 218,
 ) -> None:
     src = logo.convert("RGBA")
     bbox = src.getbbox()
@@ -333,11 +902,9 @@ def _paste_logo_centered(
     nh = max(4, int(round(src.height * scale)))
     resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
 
-    # Paste RGB with original logo cutout alpha, then set fabric/patch specular alpha
-    r, g, b, a = resized.split()
+    a = resized.split()[3]
     x0, y0 = cx - nw // 2, cy - nh // 2
     canvas.paste(resized, (x0, y0), a)
-    # Give logo area clean NBA 2K14 patch specular (~215) where logo is opaque
     cpx = canvas.load()
     apx = a.load()
     for yy in range(nh):
@@ -353,162 +920,422 @@ def _paste_logo_centered(
                 cpx[tx, ty] = (cr, cg, cb, target_alpha)
 
 
+def _generate_stitched_normal_map(
+    base_normal: Image.Image | None,
+    width: int,
+    height: int,
+    *,
+    is_shorts: bool = False,
+    mesh_strength: int = 7,
+) -> Image.Image | None:
+    """
+    Clean old embossed team stamps from a base NBA 2K14 jersey/shorts normal map while
+    preserving natural 3D cloth folds and adding subtle basketball micromesh + seam bump!
+    Output is exact NBA 2K14 DXT5nm format: (R=0, G=128-dh/dx, B=0, A=128+dh/dy).
+    """
+    if base_normal is None:
+        return None
+    norm = base_normal.convert("RGBA").resize((width, height), Image.Resampling.BILINEAR)
+    smooth_norm = norm.filter(ImageFilter.GaussianBlur(radius=6))
+    stamp_mask = Image.new("L", (width, height), 0)
+    md = ImageDraw.Draw(stamp_mask)
+    if is_shorts:
+        # Smooth old shorts side-leg logo stamps while preserving natural hip/hem cloth wrinkles
+        md.rectangle((315, 210, 420, 430), fill=220)
+        md.rectangle((742, 210, 848, 430), fill=220)
+    else:
+        # Smooth old front chest sponsor/wordmark + lower-back text stamps
+        md.rectangle((10, 75, 345, 435), fill=220)
+        md.rectangle((540, 395, 825, 498), fill=225)
+    stamp_mask = stamp_mask.filter(ImageFilter.GaussianBlur(radius=10))
+    cleaned = Image.composite(smooth_norm, norm, stamp_mask)
+
+    if mesh_strength <= 0:
+        return cleaned
+
+    # Add subtle high-frequency micromesh fabric bump onto G (Nx) and A (Ny)
+    _, g_ch, _, a_ch = cleaned.split()
+    amp = max(2, min(14, int(round(mesh_strength * 1.1))))
+    # Build tiny 4x4 tangent bump tile centered at 128
+    g_tile = Image.new("L", (4, 4), 128)
+    a_tile = Image.new("L", (4, 4), 128)
+    gt, at = g_tile.load(), a_tile.load()
+    gt[0, 0] = 128 - amp
+    gt[1, 0] = 128 + amp
+    gt[2, 2] = 128 - amp
+    gt[3, 2] = 128 + amp
+    at[0, 0] = 128 - amp
+    at[0, 1] = 128 + amp
+    at[2, 2] = 128 - amp
+    at[2, 3] = 128 + amp
+
+    def _tile_l(t4: Image.Image) -> Image.Image:
+        b64 = Image.new("L", (64, 64))
+        for yy in range(0, 64, 4):
+            for xx in range(0, 64, 4):
+                b64.paste(t4, (xx, yy))
+        full = Image.new("L", (width, height))
+        for yy in range(0, height, 64):
+            for xx in range(0, width, 64):
+                full.paste(b64, (xx, yy))
+        return full
+
+    # Blend subtle mesh delta around neutral 128 using ImageChops.blend (zero Python pixel loop)
+    g_out = ImageChops.blend(g_ch, _tile_l(g_tile), 0.14)
+    a_out = ImageChops.blend(a_ch, _tile_l(a_tile), 0.14)
+    zero = Image.new("L", (width, height), 0)
+    return Image.merge("RGBA", (zero, g_out, zero, a_out))
+
+
 def render_jersey_uv_textures(
     design: dict[str, Any],
     logo_img: Image.Image | None = None,
     base_jersey_normal: Image.Image | None = None,
+    base_shorts_normal: Image.Image | None = None,
     team_back_label: str = "",
+    patch_images: dict[str, Image.Image] | None = None,
+    custom_top_img: Image.Image | None = None,
+    custom_shorts_img: Image.Image | None = None,
 ) -> dict[str, Image.Image]:
     """
-    Generate exact 1024x512 NBA 2K14 Jersey Top Diffuse, Shorts Diffuse, and Cleaned Jersey Normal Map
-    verified against retail uh070.iff / ua070.iff UV layout.
+    Generate exact 1024x512 NBA 2K14 Jersey Top Diffuse, Shorts Diffuse, and Cleaned/Stitched
+    Normal Maps verified against retail uh070.iff / ua070.iff UV layout.
     """
     W, H = 1024, 512
     base_rgb = _hex_to_rgb(design.get("base", "#f8fafc"), (248, 250, 252))
+    base2_rgb = _hex_to_rgb(design.get("base2") or design.get("base", "#f8fafc"), base_rgb)
     accent_rgb = _hex_to_rgb(design.get("accent", "#1c3e56"), (28, 62, 86))
     trim_rgb = _hex_to_rgb(design.get("trim", "#fcb654"), (252, 182, 84))
+    trim2_rgb = _hex_to_rgb(design.get("trim2") or design.get("accent", "#111318"), accent_rgb)
     text_rgb = _hex_to_rgb(design.get("text", "#1c3e56"), (28, 62, 86))
+    outline1_rgb = _hex_to_rgb(design.get("outline1") or design.get("trim", "#111318"), trim_rgb)
+    outline2_rgb = _hex_to_rgb(design.get("outline2") or design.get("base", "#ffffff"), base_rgb)
+
     pattern = str(design.get("pattern", "side_panels"))
-    wordmark = str(design.get("wordmark", "")).strip().upper()[:16]
+    collar_style = str(design.get("collar_style", "triple_stripe" if pattern == "shohoku_classic" else "double_stripe"))
+    shorts_style = str(design.get("shorts_style", "classic_stripe"))
+    wordmark = str(design.get("wordmark", "")).strip().upper()[:18]
+    wordmark_style = str(design.get("wordmark_style", "arched"))
+    wordmark_font = str(design.get("wordmark_font", "athletic_block"))
+    wordmark_size = max(0.55, min(1.65, float(design.get("wordmark_size", 1.0))))
+    wordmark_y = max(-60, min(70, int(round(float(design.get("wordmark_y", 0))))))
+    wordmark_outline = str(design.get("wordmark_outline", "double"))
+    show_back_text = bool(design.get("show_back_text", True))
+    back_text_raw = str(design.get("back_text", "")).strip()
+    fabric_mesh = max(0, min(18, int(round(float(design.get("fabric_mesh", 7))))))
+    fresh_normal = bool(design.get("fresh_normal", True))
     logo_place = str(design.get("logoPlace", "chest_center"))
+    patches_cfg = design.get("patches") if isinstance(design.get("patches"), dict) else {}
+    p_imgs = patch_images or {}
 
-    # Retail NBA 2K14 jersey diffuse uses Alpha ~164 for realistic matte mesh fabric
     FABRIC_A = 164
-    TRIM_A = 190
-    PATCH_A = 215
+    TRIM_A = 192
+    PATCH_A = 218
 
-    # ---- 1. JERSEY TOP DIFFUSE (1024x512) ----
-    # Layout verified from uh070.iff TXTR[1]:
-    #   Front chest/torso: x = 0..355 (center x = 168)
-    #   Side panels:       x = 355..455 (left side) & x = 905..1005 (right side), y = 270..512
-    #   Back torso:        x = 455..905 (center x = 678)
-    #   Collar & Armhole trim bands: top strip y = 0..24
-    j_img = Image.new("RGBA", (W, H), (*base_rgb, FABRIC_A))
-    jd = ImageDraw.Draw(j_img)
+    # =========================================================================
+    # 1. JERSEY TOP DIFFUSE (1024x512)
+    # =========================================================================
+    if custom_top_img is not None:
+        # Direct Photoshop / Canva 1024x512 PNG upload!
+        raw_top = custom_top_img.convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+        r, g, b, _ = raw_top.split()
+        j_img = Image.merge("RGBA", (r, g, b, Image.new("L", (W, H), FABRIC_A)))
+    else:
+        use_grad = pattern in ("vertical_fade", "pba_sublimated", "gilas_rays")
+        j_img = _make_gradient_bg(W, H, base_rgb, base2_rgb if use_grad else base_rgb, alpha=FABRIC_A, vertical=True)
+        jd = ImageDraw.Draw(j_img)
 
-    if pattern == "pinstripes":
-        for x in range(8, W, 18):
-            jd.rectangle((x, 24, x + 2, H), fill=(*accent_rgb, FABRIC_A))
-    elif pattern == "chest_band":
-        # Front chest band + matching back upper band
-        jd.rectangle((0, 128, 355, 224), fill=(*accent_rgb, FABRIC_A))
-        jd.rectangle((0, 122, 355, 128), fill=(*trim_rgb, TRIM_A))
-        jd.rectangle((0, 224, 355, 230), fill=(*trim_rgb, TRIM_A))
-        jd.rectangle((455, 128, 905, 210), fill=(*accent_rgb, FABRIC_A))
-        jd.rectangle((455, 122, 905, 128), fill=(*trim_rgb, TRIM_A))
-        jd.rectangle((455, 210, 905, 216), fill=(*trim_rgb, TRIM_A))
-    elif pattern == "chevron":
-        # Bold V-chevron across front chest
-        poly = [(0, 118), (168, 210), (355, 118), (355, 166), (168, 258), (0, 166)]
-        jd.polygon(poly, fill=(*accent_rgb, FABRIC_A))
-        jd.line([(0, 118), (168, 210), (355, 118)], fill=(*trim_rgb, TRIM_A), width=6)
-        jd.line([(0, 166), (168, 258), (355, 166)], fill=(*trim_rgb, TRIM_A), width=6)
+        if pattern == "shohoku_classic":
+            # Authentic Slam Dunk Shohoku / 90s Bulls: crisp body + subtle vertical side seam piping
+            for sx in (364, 914):
+                jd.rectangle((sx + 26, 278, sx + 56, H), fill=(*trim_rgb, TRIM_A))
+                jd.rectangle((sx + 34, 278, sx + 48, H), fill=(*trim2_rgb, TRIM_A))
+        elif pattern == "pba_sublimated":
+            # Bold PBA-style geometric diagonal blades on sides + angular shoulder yokes
+            yoke_c = _blend_color(base_rgb, accent_rgb, 0.28)
+            jd.polygon([(0, 24), (125, 24), (62, 148), (0, 118)], fill=(*yoke_c, FABRIC_A))
+            jd.polygon([(355, 24), (230, 24), (293, 148), (355, 118)], fill=(*yoke_c, FABRIC_A))
+            jd.polygon([(455, 24), (585, 24), (515, 142), (455, 108)], fill=(*yoke_c, FABRIC_A))
+            jd.polygon([(905, 24), (775, 24), (845, 142), (905, 108)], fill=(*yoke_c, FABRIC_A))
+            # Sharp diagonal geometric blades on side gussets + front/back lower flank
+            for sx in (356, 906):
+                jd.polygon([(sx, 272), (sx + 94, 272), (sx + 94, H), (sx, H)], fill=(*accent_rgb, FABRIC_A))
+                jd.polygon([(sx, 272), (sx + 40, 272), (sx + 94, 415), (sx + 94, 462), (sx, 315)], fill=(*trim_rgb, TRIM_A))
+                jd.polygon([(sx, 365), (sx + 94, 495), (sx + 94, H), (sx, 415)], fill=(*trim2_rgb, TRIM_A))
+            # Subtle diagonal chest speed accent lines (keeps number zone clean!)
+            jd.polygon([(0, 395), (96, 458), (96, 488), (0, 425)], fill=(*accent_rgb, FABRIC_A))
+            jd.polygon([(355, 395), (259, 458), (259, 488), (355, 425)], fill=(*accent_rgb, FABRIC_A))
+        elif pattern == "gilas_rays":
+            # Rising 8-ray Philippine sunburst across lower chest & lower back + speed side stripes
+            ray_c = _blend_color(base_rgb, trim2_rgb, 0.24)
+            _draw_sunburst_rays(jd, 176, 520, 430, 8, (*ray_c, FABRIC_A), (0, 75, 355, H), -162, -18)
+            _draw_sunburst_rays(jd, 680, 520, 440, 8, (*ray_c, FABRIC_A), (455, 75, 905, H), -162, -18)
+            # Bold tri-color Philippine side panels (accent + trim + gold trim2)
+            for sx in (360, 910):
+                jd.rectangle((sx, 275, sx + 88, H), fill=(*accent_rgb, FABRIC_A))
+                jd.rectangle((sx, 275, sx + 14, H), fill=(*trim_rgb, TRIM_A))
+                jd.rectangle((sx + 14, 275, sx + 22, H), fill=(*trim2_rgb, TRIM_A))
+                jd.rectangle((sx + 66, 275, sx + 74, H), fill=(*trim2_rgb, TRIM_A))
+                jd.rectangle((sx + 74, 275, sx + 88, H), fill=(*trim_rgb, TRIM_A))
+        elif pattern == "diagonal_sash":
+            # Classic diagonal sash across front chest & back
+            jd.polygon([(0, 42), (92, 42), (355, 345), (355, 435), (275, 435), (0, 125)], fill=(*accent_rgb, FABRIC_A))
+            jd.line([(92, 42), (355, 345)], fill=(*trim_rgb, TRIM_A), width=7)
+            jd.line([(0, 125), (275, 435)], fill=(*trim_rgb, TRIM_A), width=7)
+            jd.polygon([(455, 345), (718, 42), (810, 42), (905, 130), (545, 435), (455, 435)], fill=(*accent_rgb, FABRIC_A))
+        elif pattern == "pinstripes":
+            for x in range(8, W, 18):
+                jd.rectangle((x, 24, x + 2, H), fill=(*accent_rgb, FABRIC_A))
+        elif pattern == "chest_band":
+            jd.rectangle((0, 124, 355, 226), fill=(*accent_rgb, FABRIC_A))
+            jd.rectangle((0, 116, 355, 124), fill=(*trim_rgb, TRIM_A))
+            jd.rectangle((0, 226, 355, 234), fill=(*trim_rgb, TRIM_A))
+            jd.rectangle((455, 124, 905, 212), fill=(*accent_rgb, FABRIC_A))
+            jd.rectangle((455, 116, 905, 124), fill=(*trim_rgb, TRIM_A))
+            jd.rectangle((455, 212, 905, 220), fill=(*trim_rgb, TRIM_A))
+        elif pattern == "chevron":
+            poly = [(0, 114), (176, 212), (355, 114), (355, 166), (176, 264), (0, 166)]
+            jd.polygon(poly, fill=(*accent_rgb, FABRIC_A))
+            jd.line([(0, 114), (176, 212), (355, 114)], fill=(*trim_rgb, TRIM_A), width=6)
+            jd.line([(0, 166), (176, 264), (355, 166)], fill=(*trim_rgb, TRIM_A), width=6)
+        elif pattern == "diamond_retro":
+            # Classic 90s geometric diamond side panels
+            for sx in (358, 908):
+                cx_s = sx + 45
+                jd.polygon([(cx_s, 275), (sx + 90, 392), (cx_s, H), (sx, 392)], fill=(*accent_rgb, FABRIC_A))
+                jd.polygon([(cx_s, 295), (sx + 78, 392), (cx_s, H - 18), (sx + 12, 392)], outline=(*trim_rgb, TRIM_A), width=5)
 
-    if pattern in ("side_panels", "chevron"):
-        # Side panel stripes matching retail uh070.iff side seams (x=362..446 and x=912..996)
-        for sx in (362, 912):
-            jd.rectangle((sx, 285, sx + 84, H), fill=(*accent_rgb, FABRIC_A))
-            jd.rectangle((sx, 285, sx + 7, H), fill=(*trim_rgb, TRIM_A))
-            jd.rectangle((sx + 77, 285, sx + 84, H), fill=(*trim_rgb, TRIM_A))
+        if pattern in ("side_panels", "chevron", "vertical_fade"):
+            for sx in (362, 912):
+                jd.rectangle((sx, 282, sx + 84, H), fill=(*accent_rgb, FABRIC_A))
+                jd.rectangle((sx, 282, sx + 7, H), fill=(*trim_rgb, TRIM_A))
+                jd.rectangle((sx + 77, 282, sx + 84, H), fill=(*trim_rgb, TRIM_A))
 
-    # Collar & Armhole trim strips along top edge (y=0..24) — exact coordinates from uh070.iff
-    jd.rectangle((50, 0, 292, 22), fill=(*trim_rgb, TRIM_A))
-    jd.rectangle((50, 18, 292, 24), fill=(*accent_rgb, TRIM_A))
-    jd.rectangle((334, 0, 524, 20), fill=(*trim_rgb, TRIM_A))
-    jd.rectangle((822, 0, 1024, 20), fill=(*trim_rgb, TRIM_A))
+        # Collar & Armhole Ribbing
+        _draw_collar_and_armholes(jd, collar_style, trim_rgb, trim2_rgb, accent_rgb, trim_a=TRIM_A)
 
-    j_img = _apply_mesh_texture(j_img, strength=6)
-    jd = ImageDraw.Draw(j_img)
+        # Realistic micromesh fabric grain
+        j_img = _apply_pro_micromesh(j_img, strength=fabric_mesh)
 
-    # Chest Wordmark (placed cleanly above NBA 2K14's dynamic front jersey number zone y=245..390)
-    if wordmark:
-        f_size = 44 if len(wordmark) <= 8 else (36 if len(wordmark) <= 12 else 30)
-        font_chest = _load_bold_font(f_size)
-        _draw_outlined_text(
-            jd,
-            (168, 164),
-            wordmark,
-            font_chest,
-            fill=(*text_rgb, PATCH_A),
-            outline=(*trim_rgb, PATCH_A),
-            stroke_w=3,
-        )
+        # Styled Chest Wordmark (sits cleanly above dynamic NBA 2K14 jersey number y=245..390)
+        if wordmark:
+            base_fsize = 46 if len(wordmark) <= 8 else (38 if len(wordmark) <= 12 else 30)
+            _draw_styled_wordmark(
+                j_img,
+                text=wordmark,
+                cx=176,
+                cy=166 + wordmark_y,
+                max_width=264,
+                font_size=int(round(base_fsize * wordmark_size)),
+                font_style=wordmark_font,
+                curve_style=wordmark_style,
+                fill_rgb=text_rgb,
+                outline1_rgb=outline1_rgb,
+                outline2_rgb=outline2_rgb,
+                outline_mode=wordmark_outline,
+                patch_alpha=PATCH_A,
+            )
 
-    # Optional subtle lower-back team name (exact uh070.iff position x=678, y=448)
-    back_txt = (team_back_label or wordmark).strip().upper()[:18]
-    if back_txt:
-        font_back = _load_bold_font(30 if len(back_txt) <= 12 else 24)
-        _draw_outlined_text(
-            jd,
-            (678, 448),
-            back_txt,
-            font_back,
-            fill=(*text_rgb, PATCH_A),
-            outline=(*trim_rgb, PATCH_A),
-            stroke_w=2,
-        )
+        # Optional Lower-Back Team / Sponsor Text (exact uh070.iff position x=680, y=448)
+        if show_back_text:
+            back_txt = (back_text_raw or team_back_label).strip().upper()[:18]
+            if back_txt:
+                _draw_styled_wordmark(
+                    j_img,
+                    text=back_txt,
+                    cx=680,
+                    cy=448,
+                    max_width=260,
+                    font_size=28 if len(back_txt) <= 12 else 22,
+                    font_style=wordmark_font,
+                    curve_style="straight",
+                    fill_rgb=text_rgb,
+                    outline1_rgb=outline1_rgb,
+                    outline2_rgb=outline2_rgb,
+                    outline_mode="single" if wordmark_outline != "none" else "none",
+                    patch_alpha=PATCH_A,
+                )
 
-    # Custom Team Logo on Jersey
-    if logo_img is not None and logo_place != "none":
-        if logo_place == "chest_center":
-            # Place crisp logo badge on upper-left chest AND subtle crest on back neck
-            _paste_logo_centered(j_img, logo_img, 62, 114, 64, 64, target_alpha=PATCH_A)
-            _paste_logo_centered(j_img, logo_img, 678, 52, 46, 46, target_alpha=PATCH_A)
-        elif logo_place == "left_chest":
-            _paste_logo_centered(j_img, logo_img, 62, 118, 68, 68, target_alpha=PATCH_A)
-            _paste_logo_centered(j_img, logo_img, 678, 52, 42, 42, target_alpha=PATCH_A)
+    # =========================================================================
+    # 2. SHORTS DIFFUSE (1024x512)
+    # =========================================================================
+    if custom_shorts_img is not None:
+        raw_sh = custom_shorts_img.convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+        r, g, b, _ = raw_sh.split()
+        s_img = Image.merge("RGBA", (r, g, b, Image.new("L", (W, H), FABRIC_A)))
+    else:
+        use_sgrad = pattern in ("vertical_fade", "pba_sublimated", "gilas_rays") or shorts_style == "pba_geometric"
+        s_img = _make_gradient_bg(W, H, base_rgb, base2_rgb if use_sgrad else base_rgb, alpha=FABRIC_A, vertical=True)
+        sd = ImageDraw.Draw(s_img)
 
-    # ---- 2. SHORTS DIFFUSE (1024x512) ----
-    # Layout verified from uh070.iff TXTR[3]:
-    #   Waistband:    y = 0..30
-    #   Side panels:  x = 326..406 and x = 754..834 (y = 20..440)
-    #   Bottom hem:   y = 486..512
-    s_img = Image.new("RGBA", (W, H), (*base_rgb, FABRIC_A))
-    sd = ImageDraw.Draw(s_img)
+        if pattern == "pinstripes":
+            for x in range(8, W, 18):
+                sd.rectangle((x, 32, x + 2, 480), fill=(*accent_rgb, FABRIC_A))
 
-    if pattern == "pinstripes":
-        for x in range(8, W, 18):
-            sd.rectangle((x, 30, x + 2, 488), fill=(*accent_rgb, FABRIC_A))
+        # Waistband (y=0..34) & Bottom Hem Trim (y=478..512)
+        if collar_style == "triple_stripe":
+            sd.rectangle((0, 0, W, 11), fill=(*trim_rgb, TRIM_A))
+            sd.rectangle((0, 11, W, 22), fill=(*trim2_rgb, TRIM_A))
+            sd.rectangle((0, 22, W, 34), fill=(*trim_rgb, TRIM_A))
+            sd.rectangle((0, 478, W, 489), fill=(*trim_rgb, TRIM_A))
+            sd.rectangle((0, 489, W, 500), fill=(*trim2_rgb, TRIM_A))
+            sd.rectangle((0, 500, W, H), fill=(*trim_rgb, TRIM_A))
+        else:
+            sd.rectangle((0, 0, W, 24), fill=(*accent_rgb, TRIM_A))
+            sd.rectangle((0, 24, W, 34), fill=(*trim_rgb, TRIM_A))
+            sd.rectangle((0, 484, W, H), fill=(*trim_rgb, TRIM_A))
+            sd.rectangle((0, 476, W, 484), fill=(*accent_rgb, TRIM_A))
 
-    # Waistband & hem trim
-    sd.rectangle((0, 0, W, 28), fill=(*accent_rgb, TRIM_A))
-    sd.rectangle((0, 28, W, 34), fill=(*trim_rgb, TRIM_A))
-    sd.rectangle((0, 488, W, H), fill=(*trim_rgb, TRIM_A))
-    sd.rectangle((0, 482, W, 488), fill=(*accent_rgb, TRIM_A))
+        # Side leg inserts (x=326..408 & x=754..836)
+        if shorts_style == "diamond_cut":
+            # Authentic 90s Bulls / Shohoku angled diamond side panel
+            for sx in (324, 752):
+                cx_s = sx + 43
+                sd.polygon([(cx_s, 46), (sx + 86, 255), (cx_s, 466), (sx, 255)], fill=(*accent_rgb, FABRIC_A))
+                sd.polygon([(cx_s, 62), (sx + 74, 255), (cx_s, 450), (sx + 12, 255)], outline=(*trim_rgb, TRIM_A), width=6)
+                sd.polygon([(cx_s, 72), (sx + 66, 255), (cx_s, 440), (sx + 20, 255)], outline=(*trim2_rgb, TRIM_A), width=3)
+        elif shorts_style == "pba_geometric":
+            for sx in (324, 752):
+                sd.rectangle((sx, 34, sx + 86, 476), fill=(*accent_rgb, FABRIC_A))
+                sd.polygon([(sx, 60), (sx + 86, 175), (sx + 86, 225), (sx, 110)], fill=(*trim_rgb, TRIM_A))
+                sd.polygon([(sx, 270), (sx + 86, 385), (sx + 86, 435), (sx, 320)], fill=(*trim2_rgb, TRIM_A))
+        elif shorts_style == "gilas_rays":
+            ray_c = _blend_color(base_rgb, trim2_rgb, 0.22)
+            for sx in (326, 754):
+                _draw_sunburst_rays(sd, sx + 41, 478, 360, 6, (*ray_c, FABRIC_A), (sx - 35, 36, sx + 115, 476), -145, -35)
+                sd.rectangle((sx, 34, sx + 14, 476), fill=(*trim_rgb, TRIM_A))
+                sd.rectangle((sx + 14, 34, sx + 22, 476), fill=(*trim2_rgb, TRIM_A))
+                sd.rectangle((sx + 60, 34, sx + 68, 476), fill=(*trim2_rgb, TRIM_A))
+                sd.rectangle((sx + 68, 34, sx + 82, 476), fill=(*trim_rgb, TRIM_A))
+        elif shorts_style == "classic_stripe":
+            for sx in (328, 756):
+                sd.rectangle((sx, 34, sx + 78, 476), fill=(*accent_rgb, FABRIC_A))
+                sd.rectangle((sx, 34, sx + 9, 476), fill=(*trim_rgb, TRIM_A))
+                sd.rectangle((sx + 69, 34, sx + 78, 476), fill=(*trim_rgb, TRIM_A))
+                if collar_style == "triple_stripe":
+                    sd.rectangle((sx + 26, 34, sx + 52, 476), fill=(*trim2_rgb, TRIM_A))
+        # minimal_trim leaves legs clean with waistband & bottom hem stripes only
 
-    if pattern in ("side_panels", "chevron", "chest_band"):
-        for sx in (328, 756):
-            sd.rectangle((sx, 34, sx + 78, 455), fill=(*accent_rgb, FABRIC_A))
-            sd.rectangle((sx, 34, sx + 7, 455), fill=(*trim_rgb, TRIM_A))
-            sd.rectangle((sx + 71, 34, sx + 78, 455), fill=(*trim_rgb, TRIM_A))
+        s_img = _apply_pro_micromesh(s_img, strength=fabric_mesh)
 
-    s_img = _apply_mesh_texture(s_img, strength=6)
+    # =========================================================================
+    # 3. DRAGGABLE LOGOS & SPONSOR PATCHES (Top & Shorts)
+    # =========================================================================
+    has_explicit_patches = bool(patches_cfg)
+    if has_explicit_patches:
+        for slot_key, anchor in DEFAULT_PATCH_ANCHORS.items():
+            cfg = patches_cfg.get(slot_key)
+            if not isinstance(cfg, dict) or not cfg.get("visible", False):
+                continue
+            src_mode = str(cfg.get("source", "team"))
+            img_to_paste: Image.Image | None = None
+            if src_mode == "custom" and slot_key in p_imgs:
+                img_to_paste = p_imgs[slot_key]
+            elif src_mode == "team":
+                img_to_paste = logo_img
+            elif slot_key in p_imgs:
+                img_to_paste = p_imgs[slot_key]
+            if img_to_paste is None:
+                continue
+            sc = max(0.3, min(2.4, float(cfg.get("scale", 1.0))))
+            dx = int(round(float(cfg.get("dx", 0))))
+            dy = int(round(float(cfg.get("dy", 0))))
+            cx = int(anchor["cx"]) + dx
+            cy = int(anchor["cy"]) + dy
+            mw = max(12, int(round(anchor["max_w"] * sc)))
+            mh = max(12, int(round(anchor["max_h"] * sc)))
+            target_canvas = j_img if anchor["target"] == "top" else s_img
+            _paste_logo_centered(target_canvas, img_to_paste, cx, cy, mw, mh, target_alpha=PATCH_A)
+    elif logo_img is not None and logo_place != "none":
+        # Backwards compatibility for legacy logoPlace presets
+        if logo_place in ("chest_center", "left_chest"):
+            _paste_logo_centered(j_img, logo_img, 72, 114, 64, 64, target_alpha=PATCH_A)
+            _paste_logo_centered(j_img, logo_img, 680, 54, 48, 48, target_alpha=PATCH_A)
+        _paste_logo_centered(s_img, logo_img, 367, 324, 78, 78, target_alpha=PATCH_A)
+        _paste_logo_centered(s_img, logo_img, 795, 324, 78, 78, target_alpha=PATCH_A)
 
-    # Custom Team Logo on BOTH side panels of shorts!
-    if logo_img is not None and logo_place != "none":
-        _paste_logo_centered(s_img, logo_img, 367, 320, 76, 76, target_alpha=PATCH_A)
-        _paste_logo_centered(s_img, logo_img, 795, 320, 76, 76, target_alpha=PATCH_A)
-
-    # ---- 3. CLEAN JERSEY NORMAL MAP (remove old embossed Alba/sponsor stamps while keeping 3D cloth folds) ----
-    j_norm: Image.Image | None = None
-    if base_jersey_normal is not None:
-        norm = base_jersey_normal.convert("RGBA").resize((W, H), Image.Resampling.BILINEAR)
-        smooth_norm = norm.filter(ImageFilter.GaussianBlur(radius=6))
-        stamp_mask = Image.new("L", (W, H), 0)
-        md = ImageDraw.Draw(stamp_mask)
-        # Smooth old front chest sponsor/logo areas + lower-back text area
-        md.rectangle((10, 90, 330, 430), fill=215)
-        md.rectangle((540, 405, 815, 495), fill=225)
-        stamp_mask = stamp_mask.filter(ImageFilter.GaussianBlur(radius=10))
-        j_norm = Image.composite(smooth_norm, norm, stamp_mask)
-
-    out = {
+    # =========================================================================
+    # 4. CLEANED + MICROMESH NORMAL MAPS (Top & Shorts)
+    # =========================================================================
+    out: dict[str, Image.Image] = {
         "jersey_diffuse": j_img,
         "shorts_diffuse": s_img,
     }
-    if j_norm is not None:
-        out["jersey_normal"] = j_norm
+    if fresh_normal:
+        j_norm = _generate_stitched_normal_map(base_jersey_normal, W, H, is_shorts=False, mesh_strength=fabric_mesh)
+        if j_norm is not None:
+            out["jersey_normal"] = j_norm
+        s_norm = _generate_stitched_normal_map(base_shorts_normal, W, H, is_shorts=True, mesh_strength=fabric_mesh)
+        if s_norm is not None:
+            out["shorts_normal"] = s_norm
     return out
+
+
+def generate_jersey_uv_template_zip() -> bytes:
+    """Build a downloadable .ZIP with labeled 1024x512 Jersey Top + Shorts UV templates for Photoshop/Canva."""
+    W, H = 1024, 512
+    font_lg = _load_jersey_font(22, "bold_sans")
+    font_sm = _load_jersey_font(14, "bold_sans")
+
+    def _draw_box(d: ImageDraw.ImageDraw, box: tuple[int, int, int, int], color: tuple[int, int, int], title: str, sub: str = ""):
+        x0, y0, x1, y1 = box
+        d.rectangle(box, fill=(*color, 48), outline=(*color, 235), width=3)
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        d.text((cx, cy - (10 if sub else 0)), title, font=font_lg if (x1 - x0) > 150 else font_sm, fill=(255, 255, 255, 255), anchor="mm")
+        if sub:
+            d.text((cx, cy + 14), sub, font=font_sm, fill=(226, 232, 240, 235), anchor="mm")
+
+    # Top UV guide
+    top = Image.new("RGBA", (W, H), (15, 23, 42, 255))
+    td = ImageDraw.Draw(top)
+    _draw_box(td, (0, 26, 355, H), (59, 130, 246), "FRONT TORSO", "x=0..355 | Center x=176")
+    _draw_box(td, (30, 120, 325, 224), (249, 115, 22), "CHEST WORDMARK", "Keep above number!")
+    _draw_box(td, (76, 240, 276, 392), (239, 68, 68), "DYNAMIC # ZONE", "2K14 draws player # here")
+    _draw_box(td, (42, 78, 108, 146), (168, 85, 247), "L SHLDR", "Sponsor")
+    _draw_box(td, (244, 78, 310, 146), (168, 85, 247), "R SHLDR", "Sponsor")
+    _draw_box(td, (355, 270, 455, H), (16, 185, 129), "L SIDE", "355..455")
+    _draw_box(td, (455, 26, 905, H), (14, 165, 233), "BACK TORSO", "x=455..905 | Center x=680")
+    _draw_box(td, (644, 30, 716, 82), (234, 179, 8), "NECK", "Flag/Logo")
+    _draw_box(td, (545, 92, 815, 152), (239, 68, 68), "DYNAMIC PLAYER NAME", "2K14 draws name here")
+    _draw_box(td, (565, 168, 795, 385), (239, 68, 68), "DYNAMIC BACK #", "2K14 draws back # here")
+    _draw_box(td, (545, 418, 815, 482), (249, 115, 22), "LOWER BACK TEXT", "Team / Sponsor")
+    _draw_box(td, (905, 270, 1005, H), (16, 185, 129), "R SIDE", "905..1005")
+    _draw_box(td, (46, 0, 296, 24), (250, 204, 21), "COLLAR RIB", "")
+    _draw_box(td, (330, 0, 528, 22), (250, 204, 21), "ARMHOLE L", "")
+    _draw_box(td, (820, 0, 1024, 22), (250, 204, 21), "ARMHOLE R", "")
+
+    # Shorts UV guide
+    sh = Image.new("RGBA", (W, H), (15, 23, 42, 255))
+    sd = ImageDraw.Draw(sh)
+    _draw_box(sd, (0, 0, W, 34), (250, 204, 21), "WAISTBAND TRIM (y=0..34)", "")
+    _draw_box(sd, (0, 34, 326, 478), (59, 130, 246), "LEFT LEG BODY", "x=0..326")
+    _draw_box(sd, (326, 34, 408, 478), (16, 185, 129), "L SIDE", "Logo y=324")
+    _draw_box(sd, (408, 34, 754, 478), (14, 165, 233), "FRONT / BACK BODY", "x=408..754")
+    _draw_box(sd, (754, 34, 836, 478), (16, 185, 129), "R SIDE", "Logo y=324")
+    _draw_box(sd, (836, 34, W, 478), (59, 130, 246), "RIGHT LEG", "")
+    _draw_box(sd, (0, 478, W, H), (250, 204, 21), "BOTTOM HEM TRIM (y=478..512)", "")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fname, im in (
+            ("jersey_top_uv_template_1024x512.png", top),
+            ("shorts_uv_template_1024x512.png", sh),
+        ):
+            ib = io.BytesIO()
+            im.save(ib, format="PNG")
+            zf.writestr(fname, ib.getvalue())
+        zf.writestr(
+            "README_PHOTOSHOP_CANVA.txt",
+            "NBA 2K14 Pro Jersey UV Templates (1024x512)\n"
+            "==========================================\n"
+            "1. Open jersey_top_uv_template_1024x512.png or shorts_uv_template_1024x512.png\n"
+            "   in Photoshop, GIMP, or Canva (keep exact 1024x512 resolution!).\n"
+            "2. Paint your custom jersey design on a new layer above the guide, then hide the guide.\n"
+            "   - Keep the RED 'DYNAMIC # / NAME' zones clean so NBA 2K14 draws each player's real number!\n"
+            "3. Export as PNG and upload it in Team & Jersey Studio -> 'Photoshop / Canva' tab.\n"
+            "   You can preview it immediately on the 3D mannequin and import it straight into uhXXX/uaXXX.iff!\n",
+        )
+    return buf.getvalue()
 
 
 def _identify_jersey_textures(iff: CyberfaceIff) -> dict[str, IffTexture]:
@@ -528,8 +1355,8 @@ def _identify_jersey_textures(iff: CyberfaceIff) -> dict[str, IffTexture]:
         return mapping
 
     # Fallback by texture order & green-normal classification for any non-standard jersey .iff
-    normals = [t for t in iff.textures if t.role == "face_normal"]
-    diffuses = [t for t in iff.textures if t.role != "face_normal"]
+    normals = [t for t in iff.textures if t.role in ("face_normal", "hair_normal")]
+    diffuses = [t for t in iff.textures if t.role not in ("face_normal", "hair_normal")]
     if len(normals) >= 1:
         mapping["jersey_normal"] = normals[0]
     if len(normals) >= 2:
@@ -547,8 +1374,11 @@ def patch_jersey_iff(
     logo_img: Image.Image | None = None,
     team_back_label: str = "",
     make_backup: bool = True,
+    patch_images: dict[str, Image.Image] | None = None,
+    custom_top_img: Image.Image | None = None,
+    custom_shorts_img: Image.Image | None = None,
 ) -> dict[str, Any]:
-    """Render custom UV textures from design and pack them cleanly into uhXXX.iff or uaXXX.iff."""
+    """Render custom UV textures from design and pack them cleanly into uhXXX.iff / uaXXX.iff / uxXXX.iff."""
     if not iff_path.exists():
         raise FileNotFoundError(f"Jersey file not found: {iff_path}")
 
@@ -559,11 +1389,16 @@ def patch_jersey_iff(
         raise ValueError(f"Could not identify jersey diffuse texture inside {iff_path.name}")
 
     base_jnorm = iff.extract_texture(roles["jersey_normal"]) if "jersey_normal" in roles else None
+    base_snorm = iff.extract_texture(roles["shorts_normal"]) if "shorts_normal" in roles else None
     generated = render_jersey_uv_textures(
         design=design,
         logo_img=logo_img,
         base_jersey_normal=base_jnorm,
+        base_shorts_normal=base_snorm,
         team_back_label=team_back_label,
+        patch_images=patch_images,
+        custom_top_img=custom_top_img,
+        custom_shorts_img=custom_shorts_img,
     )
 
     iff.replace_texture(roles["jersey_diffuse"], generated["jersey_diffuse"])
@@ -571,6 +1406,8 @@ def patch_jersey_iff(
         iff.replace_texture(roles["shorts_diffuse"], generated["shorts_diffuse"])
     if "jersey_normal" in roles and "jersey_normal" in generated:
         iff.replace_texture(roles["jersey_normal"], generated["jersey_normal"])
+    if "shorts_normal" in roles and "shorts_normal" in generated:
+        iff.replace_texture(roles["shorts_normal"], generated["shorts_normal"])
 
     iff.save(iff_path)
     return {
