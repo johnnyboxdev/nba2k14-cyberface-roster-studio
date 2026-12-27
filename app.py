@@ -172,16 +172,20 @@ def _default_paths() -> dict[str, str]:
                 ros_candidates.insert(0, ros_files[0])
         ros_path = str(ros_candidates[0])
         game_candidates = [
+            r"E:\Games\Pirate\NBA 2K14\NBA2K14",
             r"C:\Games\NBA 2K14\NBA2K14",
             r"C:\Program Files (x86)\2K Sports\NBA 2K14",
             r"C:\Program Files (x86)\Steam\steamapps\common\NBA 2K14",
         ]
-        game_dir = next((g for g in game_candidates if Path(g).exists()), game_candidates[0])
+        game_dir = os.environ.get("NBA2K14_GAME_DIR") or next(
+            (g for g in game_candidates if Path(g).exists()),
+            game_candidates[0],
+        )
         return {"game_dir": game_dir, "saves_dir": saves_dir, "ros_path": ros_path}
 
     # Non-Windows fallback (for testing/dev)
     return {
-        "game_dir": os.environ.get("NBA2K14_GAME_DIR", r"C:\Games\NBA 2K14\NBA2K14"),
+        "game_dir": os.environ.get("NBA2K14_GAME_DIR", r"E:\Games\Pirate\NBA 2K14\NBA2K14"),
         "saves_dir": os.environ.get("NBA2K14_SAVES_DIR", r"C:\Users\admin\AppData\Roaming\2K Sports\NBA 2K14\Saves"),
         "ros_path": os.environ.get("NBA2K14_ROS_PATH", r"C:\Users\admin\AppData\Roaming\2K Sports\NBA 2K14\Saves\Roster1.ROS"),
     }

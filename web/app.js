@@ -99,9 +99,32 @@ async function init() {
   const res = await fetch("/api/config");
   state.config = await res.json();
 
-  $("gameDirInput").value = state.config.defaults.game_dir;
-  if ($("jbGameDirInput")) $("jbGameDirInput").value = state.config.defaults.game_dir;
-  $("rosPathInput").value = state.config.defaults.ros_path;
+  const savedGameDir = localStorage.getItem("nba2k14_studio_game_dir");
+  const savedRosPath = localStorage.getItem("nba2k14_studio_ros_path");
+  const initGameDir = (savedGameDir && savedGameDir !== "C:\\Games\\NBA 2K14\\NBA2K14") ? savedGameDir : state.config.defaults.game_dir;
+  const initRosPath = savedRosPath || state.config.defaults.ros_path;
+
+  $("gameDirInput").value = initGameDir;
+  if ($("jbGameDirInput")) $("jbGameDirInput").value = initGameDir;
+  $("rosPathInput").value = initRosPath;
+
+  const persistPaths = () => {
+    try {
+      const g = $("gameDirInput")?.value.trim();
+      const r = $("rosPathInput")?.value.trim();
+      if (g) localStorage.setItem("nba2k14_studio_game_dir", g);
+      if (r) localStorage.setItem("nba2k14_studio_ros_path", r);
+    } catch (_) {}
+  };
+  $("gameDirInput").addEventListener("change", persistPaths);
+  $("rosPathInput").addEventListener("change", persistPaths);
+  if ($("jbGameDirInput")) {
+    $("jbGameDirInput").addEventListener("change", () => {
+      const g = $("jbGameDirInput").value.trim();
+      if (g && $("gameDirInput")) $("gameDirInput").value = g;
+      persistPaths();
+    });
+  }
 
   buildRatingsUI();
   buildTendenciesUI();
