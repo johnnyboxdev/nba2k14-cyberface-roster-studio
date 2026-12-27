@@ -31,6 +31,55 @@ from .dxt import decode_dxt_surface, encode_dxt_mipchain
 IFF_MAGIC = 0xFF3BEF94
 TYPE_TXTR = 0x5C369069
 
+# Retail NBA 2K14 stores 3D hair textures (e.g. hash 0x835dc651) as uncompressed
+# Direct3D 32-bit A8R8G8B8 (fourcc uint32 = 21 = 0x15, BGRA byte order) for crisp alpha strands!
+FMT_A8R8G8B8 = b"\x15\x00\x00\x00"
+FMT_X8R8G8B8 = b"\x16\x00\x00\x00"
+FMT_A8B8G8R8 = b"\x20\x00\x00\x00"
+RAW_RGBA_FORMATS = (FMT_A8R8G8B8, FMT_X8R8G8B8, FMT_A8B8G8R8)
+SUPPORTED_FOURCCS = (b"DXT1", b"DXT3", b"DXT5", *RAW_RGBA_FORMATS)
+HAIR_HASH_KNOWN = 0x835DC651
+
+
+def _format_label(fourcc: bytes) -> str:
+    if fourcc == FMT_A8R8G8B8:
+        return "A8R8G8B8"
+    if fourcc == FMT_X8R8G8B8:
+        return "X8R8G8B8"
+    if fourcc == FMT_A8B8G8R8:
+        return "A8B8G8R8"
+    return fourcc.decode("ascii", errors="replace")
+
+
+def _encode_raw_rgba_mipchain(img: Image.Image, width: int, height: int, fourcc: bytes, target_bytes: int) -> bytes:
+    """Encode RGBA Pillow image into an uncompressed 32-bit BGRA/BGRX/RGBA mipmap chain matching target_bytes."""
+    base = img.convert("RGBA")
+    if base.size != (width, height):
+        base = base.resize((width, height), Image.Resampling.LANCZOS)
+
+    out = bytearray()
+    mw, mh = width, height
+    cur = base
+    while len(out) < target_bytes:
+        if cur.size != (mw, mh):
+            cur = base.resize((mw, mh), Image.Resampling.LANCZOS)
+        if fourcc == FMT_A8R8G8B8:
+            out.extend(cur.tobytes("raw", "BGRA"))
+        elif fourcc == FMT_X8R8G8B8:
+            r, g, b, _ = cur.split()
+            opaque = Image.merge("RGBA", (r, g, b, Image.new("L", cur.size, 255)))
+            out.extend(opaque.tobytes("raw", "BGRA"))
+        else:
+            out.extend(cur.tobytes("raw", "RGBA"))
+        if mw == 1 and mh == 1:
+            break
+        mw = max(1, mw // 2)
+        mh = max(1, mh // 2)
+
+    if len(out) < target_bytes:
+        out.extend(b"\x00" * (target_bytes - len(out)))
+    return bytes(out[:target_bytes])
+
 
 @dataclass
 class IffTexture:
@@ -136,9 +185,9 @@ class CyberfaceIff:
                 continue
             hdr = sec0[hoff : hoff + 0xF0]
             fourcc = hdr[8:12]
-            if fourcc not in (b"DXT1", b"DXT5", b"DXT3"):
+            if fourcc not in SUPPORTED_FOURCCS:
                 fourcc = hdr[28:32]
-            if fourcc not in (b"DXT1", b"DXT5", b"DXT3"):
+            if fourcc not in SUPPORTED_FOURCCS:
                 continue
             w, h = struct.unpack("<HH", hdr[104:108])
             seen_doff.add(doff)
@@ -203,7 +252,7 @@ class CyberfaceIff:
 
     def _classify_textures(self) -> None:
         """Identify face_diffuse, face_normal, body_arms, face_ao, and 3D hair_diffuse / hair_normal dynamically."""
-        alpha_list = [t for t in self.textures if t.fourcc in (b"DXT5", b"DXT3")]
+        alpha_list = [t for t in self.textures if t.fourcc in (b"DXT5", b"DXT3", *RAW_RGBA_FORMATS)]
         dxt1_list = [t for t in self.textures if t.fourcc == b"DXT1"]
 
         green_normals: list[IffTexture] = []
@@ -216,7 +265,7 @@ class CyberfaceIff:
             avg_r = sum(p[0] for p in px) / len(px)
             avg_g = sum(p[1] for p in px) / len(px)
             avg_b = sum(p[2] for p in px) / len(px)
-            if avg_g > avg_r * 1.25 and avg_g > avg_b * 1.25:
+            if t.fourcc not in RAW_RGBA_FORMATS and avg_g > avg_r * 1.25 and avg_g > avg_b * 1.25:
                 green_normals.append(t)
             else:
                 color_alpha.append((t, img))
@@ -235,7 +284,7 @@ class CyberfaceIff:
             for idx, ht in enumerate(green_normals[1:], start=1):
                 ht.role = "hair_normal" if idx == 1 else f"hair_normal_{idx}"
 
-        # 2. Distinguish face_diffuse vs 3D hair_diffuse among color DXT5/DXT3 textures
+        # 2. Distinguish face_diffuse vs 3D hair_diffuse among color DXT5/DXT3/A8R8G8B8 textures
         hair_count = 0
         if color_alpha:
             def _face_score(item: tuple[IffTexture, Image.Image]) -> float:
@@ -243,6 +292,10 @@ class CyberfaceIff:
                 sc = 0.0
                 if t.name_hash == 0xAE2D486A:
                     sc += 120.0
+                if t.name_hash == HAIR_HASH_KNOWN:
+                    sc -= 140.0
+                if t.fourcc in RAW_RGBA_FORMATS:
+                    sc -= 40.0  # Retail 2K14 uses uncompressed A8R8G8B8 for 3D hair cards!
                 if t.width == t.height and t.width >= 512:
                     sc += 45.0
                 elif t.width * t.height >= 262144:
@@ -312,6 +365,14 @@ class CyberfaceIff:
         return [t for t in self.textures if t.role == "hair_diffuse" or t.role.startswith("hair_diffuse_")]
 
     def extract_texture(self, tex: IffTexture) -> Image.Image:
+        if tex.fourcc in RAW_RGBA_FORMATS:
+            level0_sz = tex.width * tex.height * 4
+            raw = bytes(self.vram[tex.vram_off : tex.vram_off + level0_sz])
+            if tex.fourcc == FMT_A8R8G8B8:
+                return Image.frombytes("RGBA", (tex.width, tex.height), raw, "raw", "BGRA")
+            if tex.fourcc == FMT_X8R8G8B8:
+                return Image.frombytes("RGB", (tex.width, tex.height), raw, "raw", "BGRX").convert("RGBA")
+            return Image.frombytes("RGBA", (tex.width, tex.height), raw, "raw", "RGBA")
         level0_sz = (tex.width * tex.height) if tex.fourcc in (b"DXT5", b"DXT3") else (tex.width * tex.height // 2)
         raw = bytes(self.vram[tex.vram_off : tex.vram_off + level0_sz])
         return decode_dxt_surface(raw, tex.width, tex.height, tex.fourcc)
@@ -324,7 +385,10 @@ class CyberfaceIff:
 
     def replace_texture(self, tex: IffTexture, new_img: Image.Image) -> None:
         """Encode new_img with full mipmap chain and write into VRAM at tex.vram_off."""
-        mip_bytes = encode_dxt_mipchain(new_img, tex.width, tex.height, tex.fourcc, tex.byte_len)
+        if tex.fourcc in RAW_RGBA_FORMATS:
+            mip_bytes = _encode_raw_rgba_mipchain(new_img, tex.width, tex.height, tex.fourcc, tex.byte_len)
+        else:
+            mip_bytes = encode_dxt_mipchain(new_img, tex.width, tex.height, tex.fourcc, tex.byte_len)
         self.vram[tex.vram_off : tex.vram_off + tex.byte_len] = mip_bytes
 
     def replace_role_image(self, role: str, new_img: Image.Image) -> bool:
@@ -397,7 +461,7 @@ class CyberfaceIff:
                 {
                     "role": t.role,
                     "hash": f"{t.name_hash:#010x}",
-                    "fourcc": t.fourcc.decode("ascii", errors="replace"),
+                    "fourcc": _format_label(t.fourcc),
                     "width": t.width,
                     "height": t.height,
                     "bytes": t.byte_len,
